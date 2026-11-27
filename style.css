@@ -141,3 +141,33 @@ body.kp-open .toast { bottom: auto; top: calc(16px + var(--safe-t)); }
 .act-stop .hverb { color: var(--muted); }
 .chg { margin-top: 2px; }
 .chg s { color: var(--muted); }
+.plain { color: inherit; text-decoration: none; }
+.big { font-size: 20px; }
+.pre { white-space: pre-wrap; }
+.sep { border-top: 1px solid var(--line); margin: 10px 0; }
+.cards { display: grid; gap: 12px; margin: 8px 0; }
+.cards.hscroll { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 4px; }
+.cards.hscroll .ccard { flex: 0 0 82%; scroll-snap-align: start; }
+.ccard { display: block; position: relative; color: #fff; text-decoration: none; border-radius: 16px; padding: 14px 16px; min-height: 150px;
+  background: linear-gradient(135deg, var(--cc) 0%, color-mix(in srgb, var(--cc) 65%, #000) 100%); box-shadow: 0 4px 14px rgba(0,0,0,.15); }
+.ccard .cc-name { font-size: 15px; letter-spacing: .02em; }
+.ccard .cc-chip { width: 30px; height: 22px; border-radius: 5px; background: linear-gradient(135deg, #f3d98b, #b8913a); }
+.ccard .cc-num { font-size: 17px; letter-spacing: .14em; margin: 12px 0 8px; font-variant-numeric: tabular-nums; }
+.ccard .cc-lim { font-size: 13px; opacity: .95; }
+.ccard .cc-bar, .pbar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.3); overflow: hidden; margin: 6px 0 4px; }
+.ccard .cc-bar i { display: block; height: 100%; background: #fff; border-radius: 3px; }
+.ccard .cc-small { font-size: 12px; opacity: .9; margin-top: 2px; }
+.pbar { background: var(--line); }
+.pbar i { display: block; height: 100%; background: var(--brand); border-radius: 3px; }
+.swatches { display: flex; gap: 10px; flex-wrap: wrap; }
+.swatches button { width: 34px; height: 34px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; }
+.swatches button.on { border-color: var(--ink); box-shadow: 0 0 0 2px var(--card) inset; }
+.osum { margin: 4px 0 10px; }
+.osum + .osum { border-top: 1px solid var(--line); padding-top: 10px; }
+.payto { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--brand-soft); border-radius: 10px; padding: 8px 10px; margin: 6px 0; font-size: 14px; }
+.item.debt { align-items: flex-start; }
+.item.debt.done { opacity: .65; }
+.chk { flex: 0 0 26px; height: 26px; border-radius: 50%; border: 2px solid var(--muted); background: transparent; color: var(--on-brand); font-weight: 700; cursor: pointer; margin-top: 1px; padding: 0; }
+.chk.on { background: var(--brand); border-color: var(--brand); }
+.x { border: 0; background: transparent; color: var(--muted); font-size: 20px; cursor: pointer; padding: 0 4px; }
+.seg button { font-size: 14px; }

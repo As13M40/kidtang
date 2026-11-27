@@ -63,3 +63,41 @@ assert.strictEqual(L.repayOf({ paid_by: 'A', amount: 500, split_a_pct: '' }), 0)
 o = L.owe([{ amount: 500, channel_id: 'ch_promptpay', paid_by: 'A', split_a_pct: L.splitFromRepay('A', 500, 200) }], chById, []);
 assert.strictEqual(o.aOwesB, -200); // B owes A 200
 console.log('repay tests passed');
+
+// outstanding items
+{
+  const debts = [
+    { id: 'd1', principal: 1000, debtor: 'B', creditor: 'A', group: 'loan', status: 'open' },
+    { id: 'd2', principal: 500, debtor: 'B', creditor: '', group: 'loan', status: 'open' },
+    { id: 'd3', principal: 300, debtor: 'B', creditor: 'A', group: 'monthly', status: 'open' },
+    { id: 'd4', principal: 900, debtor: 'B', creditor: 'A', group: 'monthly', status: 'closed' }];
+  const insts = [
+    { debt_id: 'd1', principal_part: 250, interest_part: '' },
+    { debt_id: 'd1', principal_part: 100, interest_part: 0, deleted_at: '2026-11-27T10:00:00' },
+    { debt_id: 'd2', principal_part: 200, interest_part: 15.5 }];
+  const s1 = L.debtStats(debts[0], insts);
+  assert.deepStrictEqual([s1.paid, s1.remaining, s1.count], [250, 750, 1]);
+  const s2 = L.debtStats(debts[1], insts);
+  assert.deepStrictEqual([s2.paid, s2.interest, s2.remaining], [200, 15.5, 300]);
+  assert.deepStrictEqual(L.debtTotals(debts, insts), { 'B>A': 1050, 'B>': 300 });
+  assert.deepStrictEqual(L.debtTotals(debts, insts, 'monthly'), { 'B>A': 300 });
+  // overpaid never shows negative
+  assert.strictEqual(L.debtStats({ id: 'x', principal: 100 }, [{ debt_id: 'x', principal_part: 120 }]).remaining, 0);
+}
+// next statement cut and approximate card usage
+assert.strictEqual(L.nextCut(uob, '2026-11-27'), '2026-12-05');
+assert.strictEqual(L.nextCut(uob, '2026-11-04'), '2026-11-05');
+assert.strictEqual(L.nextCut(ktc, '2026-12-17'), '2027-01-17');
+assert.strictEqual(L.nextCut(pp, '2026-12-17'), null);
+{
+  const a = Object.assign({ limit_group: 'G', credit_limit: 1000 }, uob);
+  const b = { id: 'ch_b', kind: 'credit_card', cycle_start_day: 5, due_day: 31, limit_group: 'G', credit_limit: 1000 };
+  const txs = [
+    { channel_id: 'ch_uob_one', amount: 100, billing_cycle: 'Dec-26' },
+    { channel_id: 'ch_b', amount: 50, billing_cycle: 'Nov-26' },
+    { channel_id: 'ch_b', amount: 70, billing_cycle: 'Oct-26' },
+    { channel_id: 'ch_promptpay', amount: 999, billing_cycle: 'Dec-26' }];
+  const u = L.cardUsage(txs, [a, b, pp], a, '2026-11-27');
+  assert.deepStrictEqual([u.used, u.left, u.members.length], [150, 850, 2]);
+}
+console.log('debt and card tests passed');

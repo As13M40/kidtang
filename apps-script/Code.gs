@@ -20,6 +20,15 @@ var HISTORY_SHEET = 'History';
 var HISTORY_HEAD = ['id', 'at', 'by', 'action', 'entity', 'entity_id', 'summary', 'changes'];
 var HISTORY_SEND = 300; // newest entries sent to the app on bootstrap
 
+var CH_FIELDS = ['name', 'kind', 'owner', 'last4', 'limit_group', 'credit_limit', 'cycle_start_day', 'due_day', 'due_month_offset',
+  'pay_to_bank', 'pay_to_account', 'sort_order', 'color'];
+var CH_KINDS = ['credit_card', 'cash_card', 'promptpay', 'bank_transfer', 'cash', 'other'];
+var DEBT_FIELDS = ['name', 'group', 'channel_id', 'debtor', 'creditor', 'principal', 'interest_rate', 'monthly_payment',
+  'total_installments', 'start_date', 'note', 'status', 'sort_order'];
+var DEBT_HEAD = ['id'].concat(DEBT_FIELDS, ['created_at']);
+var INST_FIELDS = ['debt_id', 'date', 'amount', 'principal_part', 'interest_part', 'paid_by', 'note'];
+var INST_HEAD = ['id'].concat(INST_FIELDS, ['created_at', 'deleted_at']);
+
 var TX_FIELDS = ['date', 'description', 'amount', 'category_id', 'channel_id', 'paid_by', 'split_a_pct',
   'billing_cycle', 'bucket_id', 'note', 'receipt_url', 'amount_expr'];
 
@@ -304,6 +313,58 @@ function updateRow_(name, id, obj) {
   return true;
 }
 
+/** Adds any missing header columns (new fields on an older sheet). */
+function ensureCols_(name, cols) {
+  var sh = ss_().getSheetByName(name);
+  var last = sh.getLastColumn();
+  var head = last ? sh.getRange(1, 1, 1, last).getValues()[0] : [];
+  var add = cols.filter(function (c) { return head.indexOf(c) < 0; });
+  if (add.length) sh.getRange(1, last + 1, 1, add.length).setValues([add]).setFontWeight('bold');
+}
+
+function pick_(d, fields) {
+  var o = {};
+  fields.forEach(function (f) { if (d[f] !== undefined) o[f] = d[f]; });
+  return o;
+}
+
+function diff_(before, upd, fields) {
+  var o = {};
+  fields.forEach(function (f) { if (upd[f] !== undefined && !sameVal_(before[f], upd[f])) o[f] = [before[f], upd[f]]; });
+  return o;
+}
+
+/** Channel rows: card numbers are never stored in full, and digits keep their leading zeros. */
+function cleanChannel_(d) {
+  var o = pick_(d, CH_FIELDS);
+  if (o.kind !== undefined && CH_KINDS.indexOf(o.kind) < 0) throw new Error('bad_kind');
+  if (o.last4 !== undefined) {
+    o.last4 = String(o.last4).replace(/\D/g, '');
+    if (o.last4 && o.last4.length !== 4) throw new Error('last4_only');
+    if (o.last4) o.last4 = "'" + o.last4;
+  }
+  if (o.pay_to_account !== undefined && o.pay_to_account !== '') o.pay_to_account = "'" + String(o.pay_to_account).replace(/[^\d-]/g, '');
+  ['credit_limit', 'cycle_start_day', 'due_day', 'due_month_offset', 'sort_order'].forEach(function (f) {
+    if (o[f] !== undefined && o[f] !== '') { var n = Number(o[f]); if (!isFinite(n)) throw new Error('bad_' + f); o[f] = n; }
+  });
+  if (o.cycle_start_day && (o.cycle_start_day < 1 || o.cycle_start_day > 31)) throw new Error('bad_cycle_start_day');
+  if (o.due_day && (o.due_day < 1 || o.due_day > 31)) throw new Error('bad_due_day');
+  if (o.kind !== undefined) o.settle_rule = (o.kind === 'credit_card' || o.kind === 'cash_card') ? 'card_split' : 'owe';
+  return o;
+}
+
+function cleanDebt_(d) {
+  var o = pick_(d, DEBT_FIELDS);
+  ['principal', 'interest_rate', 'monthly_payment', 'total_installments', 'sort_order'].forEach(function (f) {
+    if (o[f] !== undefined && o[f] !== '') { var n = Number(o[f]); if (!isFinite(n)) throw new Error('bad_' + f); o[f] = n; }
+  });
+  if (o.status !== undefined && ['open', 'closed', 'deleted'].indexOf(o.status) < 0) throw new Error('bad_status');
+  if (o.debtor !== undefined && ['A', 'B'].indexOf(o.debtor) < 0) throw new Error('bad_debtor');
+  if (o.creditor !== undefined && ['A', 'B', ''].indexOf(o.creditor) < 0) throw new Error('bad_creditor');
+  if (o.start_date) o.start_date = toDate_(o.start_date);
+  return o;
+}
+
 function toDate_(iso) {
   var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
   if (!m) throw new Error('bad_date');
@@ -334,8 +395,8 @@ function bootstrap_() {
     transactions: tx,
     settlements: table_('Settlements'),
     recurring: table_('Recurring'),
-    debts: table_('Debts'),
-    installments: table_('Installments'),
+    debts: table_('Debts').filter(function (r) { return r.status !== 'deleted'; }),
+    installments: table_('Installments').filter(function (r) { return !r.deleted_at; }),
     history: recentHistory_(HISTORY_SEND)
   };
 }
@@ -376,6 +437,10 @@ function recentHistory_(n) {
   }).reverse();
 }
 
+function debtSummary_(d) {
+  return String(d.name || '') + ' ' + Number(d.principal || 0).toFixed(2);
+}
+
 function txSummary_(t) {
   return String(t.description || '') + ' ' + Number(t.amount || 0).toFixed(2);
 }
@@ -402,6 +467,11 @@ function batch_(ops) {
   var results = [];
   try {
     var channels = table_('Channels');
+    if (ops.some(function (op) { return /^(ch|debt|inst)_/.test(op.op); })) {
+      ensureCols_('Channels', ['color']);
+      ensureCols_('Debts', DEBT_HEAD);
+      ensureCols_('Installments', INST_HEAD);
+    }
     ops.forEach(function (op) {
       try { results.push({ id: op.id, ok: true, dup: !!applyOp_(op, channels) }); }
       catch (err) { results.push({ id: op.id, ok: false, error: String(err.message || err) }); }
@@ -486,6 +556,77 @@ function applyOp_(op, channels) {
       if (!rc) throw new Error('not_found');
       updateRow_('Recurring', op.id, { active: false });
       history_(op.by, 'stop', 'rec', op.id, txSummary_(rc), null);
+      return false;
+    }
+    case 'ch_add': {
+      if (findRow_('Channels', op.id) > 0) return true;
+      if (!String(d.name || '').trim()) throw new Error('need_name');
+      var cr = cleanChannel_(d);
+      if (!cr.kind) throw new Error('bad_kind');
+      cr.id = op.id; cr.active = true;
+      appendRow_('Channels', cr);
+      channels.push(Object.assign({}, cr, { last4: String(cr.last4 || '').replace("'", '') }));
+      history_(op.by, 'add', 'ch', op.id, String(d.name), null);
+      return false;
+    }
+    case 'ch_update': {
+      var cb = rowObj_('Channels', op.id);
+      if (!cb) throw new Error('not_found');
+      var cu = cleanChannel_(d);
+      if (d.active !== undefined) cu.active = d.active === true || d.active === 'TRUE';
+      var cdiff = diff_(cb, pick_(d, CH_FIELDS.concat(['active'])), CH_FIELDS.concat(['active']));
+      updateRow_('Channels', op.id, cu);
+      channels.forEach(function (c) { if (c.id === op.id) Object.assign(c, d); });
+      if (Object.keys(cdiff).length) history_(op.by, 'edit', 'ch', op.id, String(d.name || cb.name), cdiff);
+      return false;
+    }
+    case 'ch_delete': {
+      var cg = rowObj_('Channels', op.id);
+      if (!cg) throw new Error('not_found');
+      updateRow_('Channels', op.id, { active: false }); // soft: old records keep their channel name
+      history_(op.by, 'delete', 'ch', op.id, String(cg.name), null);
+      return false;
+    }
+    case 'debt_add': {
+      if (findRow_('Debts', op.id) > 0) return true;
+      if (!String(d.name || '').trim()) throw new Error('need_name');
+      var dr = cleanDebt_(d);
+      if (!(Number(dr.principal) > 0)) throw new Error('bad_amount');
+      dr.id = op.id; dr.status = dr.status || 'open'; dr.group = dr.group || 'loan'; dr.created_at = now_();
+      appendRow_('Debts', dr);
+      history_(op.by, 'add', 'debt', op.id, debtSummary_(d), null);
+      return false;
+    }
+    case 'debt_update': {
+      var db = rowObj_('Debts', op.id);
+      if (!db) throw new Error('not_found');
+      var du = cleanDebt_(d);
+      var ddiff = diff_(db, pick_(d, DEBT_FIELDS), DEBT_FIELDS);
+      updateRow_('Debts', op.id, du);
+      var act = du.status === 'closed' && db.status !== 'closed' ? 'close' : du.status === 'open' && db.status === 'closed' ? 'reopen'
+        : du.status === 'deleted' ? 'delete' : 'edit';
+      if (act !== 'edit') ddiff = null;
+      if (act !== 'edit' || Object.keys(ddiff).length) history_(op.by, act, 'debt', op.id, debtSummary_(Object.assign({}, db, d)), ddiff);
+      return false;
+    }
+    case 'inst_add': {
+      if (findRow_('Installments', op.id) > 0) return true;
+      var debt = rowObj_('Debts', d.debt_id);
+      if (!debt) throw new Error('not_found');
+      var ia = Number(d.amount), ii = Number(d.interest_part || 0);
+      if (!(ia > 0) || !isFinite(ia) || !(ii >= 0) || ii > ia) throw new Error('bad_amount');
+      appendRow_('Installments', { id: op.id, debt_id: d.debt_id, date: toDate_(d.date), amount: ia, principal_part: Math.round((ia - ii) * 100) / 100,
+        interest_part: ii || '', paid_by: d.paid_by || '', note: d.note || '', created_at: now_() });
+      history_(op.by, 'add', 'inst', op.id, String(debt.name) + ' ' + ia.toFixed(2), null);
+      return false;
+    }
+    case 'inst_delete': {
+      var ig = rowObj_('Installments', op.id);
+      if (!ig) throw new Error('not_found');
+      if (ig.deleted_at) return true;
+      updateRow_('Installments', op.id, { deleted_at: now_() });
+      var idb = rowObj_('Debts', ig.debt_id) || {};
+      history_(op.by, 'delete', 'inst', op.id, String(idb.name || '') + ' ' + Number(ig.amount).toFixed(2), null);
       return false;
     }
     default: throw new Error('unknown_op');

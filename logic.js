@@ -123,8 +123,55 @@
     return y + '-' + pad(m0 + 1) + '-' + pad(Math.min(Number(day) || 1, lastDay(y, m0)));
   }
 
+  /** Outstanding item (Debts row) against its payments (Installments rows). */
+  function debtStats(d, insts) {
+    var paid = 0, interest = 0, count = 0;
+    (insts || []).forEach(function (i) {
+      if (i.debt_id !== d.id || i.deleted_at) return;
+      paid += Number(i.principal_part) || 0; interest += Number(i.interest_part) || 0; count++;
+    });
+    var principal = Number(d.principal) || 0;
+    return { principal: r2(principal), paid: r2(paid), interest: r2(interest), remaining: r2(Math.max(0, principal - paid)), count: count,
+      closed: d.status === 'closed', pct: principal > 0 ? Math.min(100, Math.max(0, paid / principal * 100)) : 0 };
+  }
+
+  /** Totals of open items: owed[debtor][creditor] (creditor '' = a bank/card, i.e. the debtor pays it off themself). */
+  function debtTotals(debts, insts, group) {
+    var o = {};
+    (debts || []).forEach(function (d) {
+      if (d.status === 'closed' || d.status === 'deleted') return;
+      if (group && (d.group || 'loan') !== group) return;
+      var k = (d.debtor || 'B') + '>' + (d.creditor || '');
+      o[k] = r2((o[k] || 0) + debtStats(d, insts).remaining);
+    });
+    return o;
+  }
+
+  /** Next statement cut (the cycle start day) on or after today, e.g. '2026-12-05'. */
+  function nextCut(ch, todayIso) {
+    var day = Number(ch && ch.cycle_start_day);
+    if (!day) return null;
+    var y = Number(todayIso.slice(0, 4)), m0 = Number(todayIso.slice(5, 7)) - 1, d = Number(todayIso.slice(8, 10));
+    if (d >= Math.min(day, lastDay(y, m0))) { m0++; if (m0 > 11) { m0 = 0; y++; } }
+    return y + '-' + pad(m0 + 1) + '-' + pad(Math.min(day, lastDay(y, m0)));
+  }
+
+  /** Recorded spend not yet past its due date, over the card's shared limit group. Approximate: only what is in the app. */
+  function cardUsage(txs, channels, ch, todayIso) {
+    var members = ch.limit_group ? (channels || []).filter(function (c) { return c.limit_group === ch.limit_group && isCard(c); }) : [ch];
+    var byId = {}; members.forEach(function (c) { byId[c.id] = c; });
+    var used = 0;
+    (txs || []).forEach(function (t) {
+      var c = byId[t.channel_id];
+      if (!c || !/^[A-Z][a-z]{2}-\d{2}$/.test(String(t.billing_cycle || ''))) return;
+      if (dueDate(c, t.billing_cycle) >= todayIso) used += Number(t.amount) || 0;
+    });
+    var limit = Number(ch.credit_limit) || 0;
+    return { used: r2(used), limit: limit, left: r2(limit - used), members: members };
+  }
+
   var api = { MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, thMonth: thMonth, isCard: isCard,
     billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, splitA: splitA, repayOf: repayOf, splitFromRepay: splitFromRepay, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
-    dueRecurring: dueRecurring, nextMonthly: nextMonthly };
+    dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KTLogic = api;
 })(typeof window !== 'undefined' ? window : this);

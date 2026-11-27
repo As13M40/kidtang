@@ -170,6 +170,39 @@
         if (m >= 0) S.data.recurring[m].active = false;
         break;
       }
+      case 'ch_add':
+        if (find(S.data.channels, op.id) < 0) S.data.channels.push(Object.assign({ id: op.id, active: true, settle_rule: cardKind(d.kind) ? 'card_split' : 'owe' }, d));
+        break;
+      case 'ch_update': {
+        var ci = find(S.data.channels, op.id);
+        if (ci >= 0) { Object.assign(S.data.channels[ci], d); if (d.kind) S.data.channels[ci].settle_rule = cardKind(d.kind) ? 'card_split' : 'owe'; }
+        break;
+      }
+      case 'ch_delete': {
+        var cj = find(S.data.channels, op.id);
+        if (cj >= 0) S.data.channels[cj].active = false;
+        break;
+      }
+      case 'debt_add':
+        S.data.debts = S.data.debts || [];
+        if (find(S.data.debts, op.id) < 0) S.data.debts.push(Object.assign({ id: op.id, status: 'open', group: 'loan' }, d));
+        break;
+      case 'debt_update': {
+        var di = find(S.data.debts || [], op.id);
+        if (di < 0) break;
+        if (d.status === 'deleted') S.data.debts.splice(di, 1); else Object.assign(S.data.debts[di], d);
+        break;
+      }
+      case 'inst_add':
+        S.data.installments = S.data.installments || [];
+        if (find(S.data.installments, op.id) < 0) S.data.installments.push(Object.assign({ id: op.id, _pending: true }, d,
+          { principal_part: L.r2(Number(d.amount) - Number(d.interest_part || 0)) }));
+        break;
+      case 'inst_delete': {
+        var ii = find(S.data.installments || [], op.id);
+        if (ii >= 0) S.data.installments.splice(ii, 1);
+        break;
+      }
     }
   }
 
@@ -237,11 +270,16 @@
     if (page === 'settle') return renderSettle(app);
     if (page === 'settings') return renderSettings(app);
     if (page === 'history') return renderHistory(app);
+    if (page === 'channels') return renderChannels(app);
+    if (page === 'channel') return renderChannelForm(app, route[1] || 'new');
+    if (page === 'owe') return renderOwe(app);
+    if (page === 'debt') return renderDebt(app, route[1]);
+    if (page === 'debtedit') return renderDebtForm(app, route[1] || 'new');
     return renderHome(app);
   }
 
   function nav(on) {
-    var items = [['home', '⌂', 'ภาพรวม'], ['list', '☰', 'รายการ'], ['add', '+', 'บันทึก'], ['due', '◷', 'บัตรเครดิต'], ['settle', '⇄', 'PromptPay']];
+    var items = [['home', '⌂', 'ภาพรวม'], ['list', '☰', 'รายการ'], ['add', '+', 'บันทึก'], ['due', '◷', 'บัตรเครดิต'], ['settle', '⇄', 'PromptPay'], ['owe', '฿', 'ยอดค้าง']];
     return '<nav class="tabs">' + items.map(function (i) {
       return '<a href="#' + i[0] + '" class="' + (on === i[0] ? 'on ' : '') + (i[0] === 'add' ? 'add' : '') + '"><b>' + i[1] + '</b>' + i[2] + '</a>';
     }).join('') + '</nav>';
@@ -527,15 +565,21 @@
   }
 
   // ---- edit history (who added / edited / deleted what). "Who" = the person this device is set to.
-  var H_VERB = { add: 'เพิ่ม', edit: 'แก้ไข', 'delete': 'ลบ', stop: 'หยุด' };
-  var H_ENT = { tx: 'รายการ', settle: 'การโอน', rec: 'รายการประจำ' };
+  var H_VERB = { add: 'เพิ่ม', edit: 'แก้ไข', 'delete': 'ลบ', stop: 'หยุด', close: 'ปิดยอด', reopen: 'เปิดยอดอีกครั้ง' };
+  var H_ENT = { tx: 'รายการ', settle: 'การโอน', rec: 'รายการประจำ', ch: 'ช่องทางจ่าย', debt: 'ยอดค้าง', inst: 'การจ่ายยอดค้าง' };
   var H_FIELD = { date: 'วันที่', description: 'ชื่อรายการ', amount: 'จำนวนเงิน', category_id: 'หมวดหมู่', channel_id: 'จ่ายผ่าน',
-    paid_by: 'คนจ่ายเงิน', repay: 'ยอดจ่ายคืน', note: 'โน้ต', bucket_id: 'กลุ่ม', receipt_url: 'ใบเสร็จ' };
-  var OP_H = { tx_add: ['add', 'tx'], tx_update: ['edit', 'tx'], tx_delete: ['delete', 'tx'], settle_add: ['add', 'settle'], rec_add: ['add', 'rec'], rec_stop: ['stop', 'rec'] };
+    paid_by: 'คนจ่ายเงิน', repay: 'ยอดจ่ายคืน', note: 'โน้ต', bucket_id: 'กลุ่ม', receipt_url: 'ใบเสร็จ',
+    name: 'ชื่อ', kind: 'ประเภท', last4: 'เลขท้ายบัตร', credit_limit: 'วงเงิน', limit_group: 'กลุ่มวงเงิน', cycle_start_day: 'วันตัดรอบ', due_day: 'วันครบกำหนด',
+    pay_to_bank: 'ธนาคาร', pay_to_account: 'เลขบัญชี', color: 'สี', active: 'ใช้งาน', principal: 'ยอดเงิน', monthly_payment: 'เดือนละ',
+    total_installments: 'จำนวนงวด', interest_rate: 'ดอกเบี้ย %', group: 'หมวด', debtor: 'คนจ่าย', creditor: 'จ่ายคืนให้', status: 'สถานะ', sort_order: 'ลำดับ' };
+  var OP_H = { tx_add: ['add', 'tx'], tx_update: ['edit', 'tx'], tx_delete: ['delete', 'tx'], settle_add: ['add', 'settle'], rec_add: ['add', 'rec'], rec_stop: ['stop', 'rec'],
+    ch_add: ['add', 'ch'], ch_update: ['edit', 'ch'], ch_delete: ['delete', 'ch'], debt_add: ['add', 'debt'], debt_update: ['edit', 'debt'], inst_add: ['add', 'inst'], inst_delete: ['delete', 'inst'] };
 
   function histVal(f, v) {
     if (v === '' || v === null || v === undefined) return '(ว่าง)';
-    if (f === 'amount' || f === 'repay') return money(v);
+    if (f === 'amount' || f === 'repay' || f === 'principal' || f === 'monthly_payment' || f === 'credit_limit') return money(v);
+    if (f === 'debtor' || f === 'creditor') return names()[v] || v;
+    if (f === 'kind') return CH_KIND[v] || v;
     if (f === 'paid_by') return names()[v] || v;
     if (f === 'category_id') { var c = catById()[v]; return c ? c.name : v; }
     if (f === 'channel_id') { var ch = chById()[v]; return ch ? chLabel(ch) : v; }
@@ -589,6 +633,307 @@
       }).join('') : '<p class="muted">ยังไม่มีประวัติ (เริ่มบันทึกหลังอัปเดต Apps Script)</p>') + '</div>' + nav('list');
     $$('.seg button[data-w]').forEach(function (b) { b.onclick = function () { S.histWho = b.dataset.w; render(); }; });
     $$('[data-open]').forEach(function (el) { el.onclick = function () { location.hash = '#edit/' + el.dataset.open; }; });
+  }
+
+  // ---- payment channels (cards, PromptPay, bank transfer ...)
+  var CH_KIND = { credit_card: 'บัตรเครดิต', cash_card: 'บัตรกดเงินสด', promptpay: 'PromptPay', bank_transfer: 'โอนบัญชี', cash: 'เงินสด', other: 'อื่นๆ' };
+  var CARD_COLORS = ['#1d3557', '#9b2226', '#2d6a4f', '#5a189a', '#8a6d1d', '#222222', '#0f766e', '#c2456c'];
+  var TH_S = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+  function cardKind(k) { return k === 'credit_card' || k === 'cash_card'; }
+  function bySort(a, b) { return (Number(a.sort_order) || 999) - (Number(b.sort_order) || 999); }
+  function isActive(c) { return c.active !== false && c.active !== 'FALSE'; }
+  function shortDate(iso) { return iso ? Number(iso.slice(8, 10)) + ' ' + TH_S[Number(iso.slice(5, 7)) - 1] : '-'; }
+  function cardColor(c) {
+    if (c.color) return c.color;
+    var k = String(c.limit_group || c.name || ''), h = 0;
+    for (var i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) >>> 0;
+    return CARD_COLORS[h % CARD_COLORS.length];
+  }
+  function nextDue(c, t) {
+    var ymNow = t.slice(0, 7), d = L.dueDate(c, L.labelOfYm(ymNow));
+    return d >= t ? d : L.dueDate(c, L.labelOfYm(L.addMonths(ymNow, 1)));
+  }
+  function cardTile(c) {
+    var t = today(), u = L.cardUsage(txs(), S.data.channels || [], c, t), cut = L.nextCut(c, t);
+    var shared = u.members.filter(function (x) { return x.id !== c.id; }).map(function (x) { return x.name; });
+    var pct = u.limit ? Math.max(0, Math.min(100, u.used / u.limit * 100)) : 0;
+    return '<a class="ccard" href="#channel/' + esc(c.id) + '" style="--cc:' + esc(cardColor(c)) + '">' +
+      '<div class="row between"><b class="cc-name">' + esc(c.name) + '</b><span class="cc-chip"></span></div>' +
+      '<div class="cc-num">•••• ' + esc(c.last4 || '····') + '</div>' +
+      (u.limit ? '<div class="row between cc-lim"><span>วงเงิน</span><b class="num">' + money(u.limit) + '</b></div>' +
+        '<div class="cc-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
+        '<div class="cc-small">ใช้ไป ~' + money(u.used) + ' · เหลือ ~' + money(u.left) + '</div>'
+        : '<div class="cc-small">ยังไม่ได้ใส่วงเงิน</div>') +
+      (shared.length ? '<div class="cc-small">ใช้วงเงินร่วมกับ ' + esc(shared.join(', ')) + '</div>' : '') +
+      '<div class="cc-small">ตัดรอบ ~' + shortDate(cut) + ' · ครบกำหนด ~' + shortDate(nextDue(c, t)) + '</div></a>';
+  }
+
+  function renderChannels(app) {
+    var all = (S.data.channels || []).slice().sort(bySort);
+    var cards = all.filter(function (c) { return isActive(c) && cardKind(c.kind); });
+    var others = all.filter(function (c) { return isActive(c) && !cardKind(c.kind); });
+    var hidden = all.filter(function (c) { return !isActive(c); });
+    function line(c, restore) {
+      return '<div class="item" ' + (restore ? '' : 'data-go="' + esc(c.id) + '"') + '><div class="grow">' + esc(chLabel(c)) + '<div class="muted small">' + esc(CH_KIND[c.kind] || c.kind) +
+        (c.pay_to_account ? ' · โอนเข้า ' + esc(c.pay_to_bank) + ' ' + esc(c.pay_to_account) : '') + '</div></div>' +
+        (restore ? '<button class="btn ghost small" data-restore="' + esc(c.id) + '">กู้คืน</button>' : '<span class="muted">›</span>') + '</div>';
+    }
+    app.innerHTML = header('ช่องทางจ่าย', '<a href="#settings" class="muted">‹ ตั้งค่า</a>') +
+      '<h2>บัตร (' + cards.length + ' ใบ)</h2><div class="cards">' + cards.map(cardTile).join('') + '</div>' +
+      '<h2>ช่องทางอื่น</h2><div class="card list">' + (others.length ? others.map(function (c) { return line(c); }).join('') : '<p class="muted">ยังไม่มี</p>') + '</div>' +
+      (hidden.length ? '<details class="card"><summary>ลบไปแล้ว (' + hidden.length + ')</summary><div class="list">' + hidden.map(function (c) { return line(c, true); }).join('') + '</div></details>' : '') +
+      '<p></p><button class="btn" id="c_new">+ เพิ่มช่องทางจ่าย</button>' + nav('');
+    $('#c_new').onclick = function () { location.hash = '#channel/new'; };
+    $$('[data-go]').forEach(function (el) { el.onclick = function () { location.hash = '#channel/' + el.dataset.go; }; });
+    $$('[data-restore]').forEach(function (b) { b.onclick = function () { enqueue({ op: 'ch_update', id: b.dataset.restore, data: { active: true } }); toast('กู้คืนแล้ว'); render(); }; });
+  }
+
+  function renderChannelForm(app, id) {
+    var c = id !== 'new' ? chById()[id] : null;
+    if (id !== 'new' && !c) { location.hash = '#channels'; return; }
+    var v = c || { kind: 'credit_card' }, color = v.color || '';
+    var groups = {}; (S.data.channels || []).forEach(function (x) { if (x.limit_group) groups[x.limit_group] = 1; });
+    function val(k) { return esc(v[k] === undefined || v[k] === null ? '' : v[k]); }
+    app.innerHTML = header(c ? 'แก้ไขช่องทาง' : 'เพิ่มช่องทางจ่าย', '<a href="#channels" class="muted">‹ กลับ</a>') +
+      (c && cardKind(c.kind) ? '<div class="cards">' + cardTile(c).replace('<a class="ccard" href="#channel/' + esc(c.id) + '"', '<div class="ccard"').replace(/<\/a>$/, '</div>') + '</div>' : '') +
+      '<div class="card"><label>ชื่อ</label><input id="c_name" value="' + val('name') + '" placeholder="เช่น KTC VISA">' +
+      '<label>ประเภท</label><select id="c_kind">' + Object.keys(CH_KIND).map(function (k) { return '<option value="' + k + '"' + (k === v.kind ? ' selected' : '') + '>' + CH_KIND[k] + '</option>'; }).join('') + '</select>' +
+      '<div id="c_cardf">' +
+      '<label>เลขท้ายบัตร 4 หลัก (ไม่ต้องใส่เลขเต็ม)</label><input id="c_last4" inputmode="numeric" maxlength="4" value="' + val('last4') + '">' +
+      '<label>วงเงิน (บาท)</label><input id="c_limit" inputmode="decimal" value="' + val('credit_limit') + '">' +
+      '<label>กลุ่มวงเงินร่วม (บัตรที่ใช้วงเงินก้อนเดียวกันให้ใส่ชื่อกลุ่มเหมือนกัน ไม่มีก็เว้นว่าง)</label><input id="c_group" list="c_groups" value="' + val('limit_group') + '">' +
+      '<datalist id="c_groups">' + Object.keys(groups).map(function (g) { return '<option value="' + esc(g) + '">'; }).join('') + '</datalist>' +
+      '<div class="row" style="gap:10px;align-items:flex-start"><div class="grow"><label>วันตัดรอบ</label><input id="c_cut" inputmode="numeric" placeholder="เช่น 5" value="' + val('cycle_start_day') + '"></div>' +
+      '<div class="grow"><label>วันครบกำหนดจ่าย</label><input id="c_due" inputmode="numeric" placeholder="31 = สิ้นเดือน" value="' + val('due_day') + '"></div></div>' +
+      '<p class="muted small">ยอดที่รูดตั้งแต่วันตัดรอบเป็นต้นไปจะเข้าบิลเดือนถัดไป</p>' +
+      '<label>สีบัตร</label><div class="swatches">' + CARD_COLORS.map(function (k) { return '<button type="button" data-color="' + k + '" class="' + (k === color ? 'on' : '') + '" style="background:' + k + '" aria-label="สี ' + k + '"></button>'; }).join('') + '</div>' +
+      '</div>' +
+      '<label id="c_payl"></label><div class="row" style="gap:10px"><input id="c_bank" placeholder="ธนาคาร" value="' + val('pay_to_bank') + '" style="flex:1"><input id="c_acc" placeholder="เลขบัญชี" inputmode="numeric" value="' + val('pay_to_account') + '" style="flex:2"></div>' +
+      '<p></p><button class="btn" id="c_save">บันทึก</button>' +
+      (c ? '<p></p><button class="btn ghost" id="c_del">ลบช่องทางนี้</button><p class="muted small">รายการเก่าที่ใช้ช่องทางนี้ยังอยู่ครบ แค่จะไม่ให้เลือกตอนบันทึกใหม่ และกู้คืนได้ที่หน้าช่องทางจ่าย</p>' : '') +
+      '</div>' + nav('');
+    function syncKind() {
+      var card = cardKind($('#c_kind').value);
+      $('#c_cardf').style.display = card ? '' : 'none';
+      $('#c_payl').textContent = card ? 'บัญชีที่ใช้โอนจ่ายบัตร' : 'บัญชีปลายทางสำหรับโอนคืน (ถ้ามี)';
+    }
+    $('#c_kind').onchange = syncKind; syncKind();
+    $$('[data-color]').forEach(function (b) { b.onclick = function () { color = b.dataset.color; $$('[data-color]').forEach(function (x) { x.classList.toggle('on', x === b); }); }; });
+    $('#c_save').onclick = function () {
+      var kind = $('#c_kind').value, card = cardKind(kind);
+      var d = { name: $('#c_name').value.trim(), kind: kind, pay_to_bank: $('#c_bank').value.trim(), pay_to_account: $('#c_acc').value.replace(/[^\d-]/g, '') };
+      if (!d.name) return toast('ใส่ชื่อช่องทาง');
+      if (card) {
+        var l4 = $('#c_last4').value.trim(), lim = $('#c_limit').value.replace(/,/g, '').trim(), limN = '';
+        if (l4 && !/^\d{4}$/.test(l4)) return toast('เลขท้ายบัตรต้องเป็นตัวเลข 4 หลัก');
+        if (lim) { try { limN = C.evaluate(lim); } catch (e) { return toast('วงเงินไม่ถูกต้อง'); } }
+        var cut = Number($('#c_cut').value), due = Number($('#c_due').value);
+        if (!(cut >= 1 && cut <= 31)) return toast('วันตัดรอบต้องเป็น 1 ถึง 31');
+        if (!(due >= 1 && due <= 31)) return toast('วันครบกำหนดต้องเป็น 1 ถึง 31');
+        Object.assign(d, { last4: l4, credit_limit: limN, limit_group: $('#c_group').value.trim(), cycle_start_day: cut, due_day: due, color: color });
+      }
+      if (c) enqueue({ op: 'ch_update', id: c.id, data: d });
+      else {
+        d.owner = S.cfg.me;
+        d.sort_order = (S.data.channels || []).reduce(function (m, x) { return Math.max(m, Number(x.sort_order) || 0); }, 0) + 1;
+        enqueue({ op: 'ch_add', id: newId('ch_'), data: d });
+      }
+      toast('บันทึกแล้ว'); location.hash = '#channels';
+    };
+    if (c) $('#c_del').onclick = function () {
+      if (!confirm('ลบ "' + c.name + '"?')) return;
+      enqueue({ op: 'ch_delete', id: c.id, data: {} }); toast('ลบแล้ว'); location.hash = '#channels';
+    };
+  }
+
+  // ---- outstanding balances (Debts + Installments): loans/help for family, and monthly PromptPay food + card amounts
+  var OWE_GROUPS = [['loan', 'รายการผ่อน, ช่วยที่บ้าน'], ['monthly', 'ค่ากิน + บัตรเครดิต']];
+  function debtList() { return (S.data.debts || []).filter(function (d) { return d.status !== 'deleted'; }).sort(bySort); }
+  function instList() { return S.data.installments || []; }
+  function debtWho(d) { var n = names(); return d.creditor ? n[d.debtor] + ' ต้องคืน ' + n[d.creditor] : n[d.debtor] + ' ผ่อน/จ่ายเอง'; }
+  function payToHtml(ch) {
+    if (!ch || !ch.pay_to_account) return '';
+    return '<div class="payto"><span>โอนคืนเข้า <b>' + esc(ch.pay_to_bank) + ' ' + esc(ch.pay_to_account) + '</b></span>' +
+      '<button class="btn ghost small" data-copy="' + esc(String(ch.pay_to_account).replace(/\D/g, '')) + '">คัดลอก</button></div>';
+  }
+  function bindCopy() {
+    $$('[data-copy]').forEach(function (b) {
+      b.onclick = function (e) {
+        e.preventDefault(); e.stopPropagation();
+        var v = b.dataset.copy;
+        (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(function () { toast('คัดลอกเลขบัญชีแล้ว'); }, function () { toast(v); });
+      };
+    });
+  }
+
+  function renderOwe(app) {
+    var n = names(), g = S.oweTab || 'loan', all = debtList(), I = instList(), chs = chById();
+    var tot = L.debtTotals(all, I), live = L.owe(txs(), chs, S.data.settlements || []);
+    var liveDebtor = live.aOwesB > 0 ? 'A' : 'B', liveAmt = Math.abs(live.aOwesB);
+    var rows = all.filter(function (d) { return (d.group || 'loan') === g; });
+    var open = rows.filter(function (d) { return d.status !== 'closed'; }), closed = rows.filter(function (d) { return d.status === 'closed'; });
+    // where to transfer: open "pay back" items grouped by channel
+    var byCh = {};
+    all.forEach(function (d) {
+      if (d.status === 'closed' || !d.creditor) return;
+      var k = d.channel_id || '';
+      byCh[k] = L.r2((byCh[k] || 0) + L.debtStats(d, I).remaining);
+    });
+    var summary = Object.keys(tot).sort(function (x, y) { return (x.slice(-1) === '>') - (y.slice(-1) === '>') || (x < y ? -1 : 1); }).map(function (k) {
+      var p = k.split('>'), debtor = p[0], creditor = p[1];
+      var head = creditor ? n[debtor] + ' ต้องคืน ' + n[creditor] : n[debtor] + ' ผ่อน/จ่ายเอง (บัตร/สินเชื่อ)';
+      var parts = OWE_GROUPS.map(function (x) { var v = L.debtTotals(all, I, x[0])[k]; return v ? '<div class="row between small"><span class="muted">' + x[1] + '</span><span class="num">' + money(v) + '</span></div>' : ''; }).join('');
+      return '<div class="osum"><div class="row between"><b>' + esc(head) + '</b><b class="num big">' + money(tot[k]) + '</b></div>' + parts + '</div>';
+    }).join('');
+    var chLines = Object.keys(byCh).filter(function (k) { return byCh[k] > 0; }).map(function (k) {
+      var ch = chs[k];
+      return '<div class="row between small"><span>ผ่าน ' + esc(ch ? ch.name : 'ไม่ระบุช่องทาง') + '</span><span class="num">' + money(byCh[k]) + '</span></div>' + payToHtml(ch);
+    }).join('');
+    function item(d) {
+      var st = L.debtStats(d, I), ch = chs[d.channel_id], isClosed = d.status === 'closed';
+      var meta = [ch ? esc(ch.name) : '', esc(debtWho(d))];
+      if (Number(d.monthly_payment)) meta.push('เดือนละ ' + money(d.monthly_payment) + (d.total_installments ? ' · ' + st.count + '/' + esc(d.total_installments) + ' งวด' : ''));
+      return '<div class="item debt' + (isClosed ? ' done' : '') + '" data-debt="' + esc(d.id) + '">' +
+        '<button class="chk' + (isClosed ? ' on' : '') + '" data-tick="' + esc(d.id) + '" aria-label="' + (isClosed ? 'เปิดยอดอีกครั้ง' : 'ปิดยอด') + '">' + (isClosed ? '✓' : '') + '</button>' +
+        '<div class="grow"><div>' + esc(d.name) + '</div><div class="muted small">' + meta.filter(String).join(' · ') + '</div>' +
+        (st.paid > 0 && !isClosed ? '<div class="pbar"><i style="width:' + st.pct.toFixed(1) + '%"></i></div><div class="muted small">จ่ายแล้ว ' + money(st.paid) + ' จาก ' + money(st.principal) + '</div>' : '') +
+        '</div><div class="num">' + (isClosed ? '<span class="muted">' + money(st.principal) + '</span>' : money(st.remaining)) + '</div></div>';
+    }
+    app.innerHTML = header('ยอดค้าง') +
+      '<div class="card">' + (summary || '<p class="muted">ไม่มียอดค้าง</p>') +
+      (liveAmt > 0 ? '<a class="row between small plain" href="#settle" style="margin-top:8px"><span class="muted">+ ยอดจากรายการ PromptPay ในแอป (' + esc(n[liveDebtor]) + ' ต้องคืน)</span><span class="num">' + money(liveAmt) + ' ›</span></a>' : '') +
+      (chLines ? '<div class="sep"></div>' + chLines : '') + '</div>' +
+      '<div class="seg">' + OWE_GROUPS.map(function (x) { return '<button data-g="' + x[0] + '" class="' + (g === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>' +
+      '<p class="muted small">แตะวงกลมเพื่อปิดยอด แตะรายการเพื่อดูรายละเอียดหรือบันทึกการจ่าย</p>' +
+      '<div class="card list">' + (open.length ? open.map(item).join('') : '<p class="muted">ไม่มียอดค้างในหมวดนี้</p>') + '</div>' +
+      (closed.length ? '<details class="card"><summary>ปิดยอดแล้ว (' + closed.length + ')</summary><div class="list">' + closed.map(item).join('') + '</div></details>' : '') +
+      '<p></p><button class="btn" id="d_new">+ เพิ่มยอดค้าง</button>' + nav('owe');
+    $$('.seg button[data-g]').forEach(function (b) { b.onclick = function () { S.oweTab = b.dataset.g; render(); }; });
+    $$('[data-debt]').forEach(function (el) { el.onclick = function () { location.hash = '#debt/' + el.dataset.debt; }; });
+    $$('[data-tick]').forEach(function (b) {
+      b.onclick = function (e) {
+        e.stopPropagation();
+        var d = all.filter(function (x) { return x.id === b.dataset.tick; })[0], closing = d.status !== 'closed';
+        if (!confirm((closing ? 'ปิดยอด "' : 'เปิดยอด "') + d.name + (closing ? '" แล้ว?' : '" อีกครั้ง?'))) return;
+        enqueue({ op: 'debt_update', id: d.id, data: { status: closing ? 'closed' : 'open' } });
+        toast(closing ? 'ปิดยอดแล้ว' : 'เปิดยอดอีกครั้งแล้ว'); render();
+      };
+    });
+    $('#d_new').onclick = function () { location.hash = '#debtedit/new'; };
+    bindCopy();
+  }
+
+  function renderDebt(app, id) {
+    var d = debtList().filter(function (x) { return x.id === id; })[0];
+    if (!d) { location.hash = '#owe'; return; }
+    var n = names(), I = instList(), st = L.debtStats(d, I), ch = chById()[d.channel_id], isClosed = d.status === 'closed';
+    var pays = I.filter(function (i) { return i.debt_id === d.id; }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+    var showInterest = !d.creditor || Number(d.interest_rate) > 0;
+    var defAmt = Number(d.monthly_payment) || (d.group === 'monthly' ? st.remaining : '');
+    function rowKV(k, v) { return '<div class="row between"><span class="muted">' + k + '</span><span class="num">' + v + '</span></div>'; }
+    app.innerHTML = header(d.name, '<a href="#owe" class="muted">‹ ยอดค้าง</a>') +
+      '<div class="card"><div class="row between"><span>' + (isClosed ? '<span class="pill">ปิดยอดแล้ว</span>' : 'คงเหลือ') + '</span><b class="num big">' + money(st.remaining) + '</b></div>' +
+      '<div class="pbar"><i style="width:' + st.pct.toFixed(1) + '%"></i></div>' +
+      rowKV('เงินต้น', money(st.principal)) + rowKV('จ่ายเงินต้นแล้ว', money(st.paid)) +
+      (st.interest ? rowKV('ดอกเบี้ยที่จ่ายไป', money(st.interest)) : '') +
+      rowKV('ช่องทาง', esc(ch ? ch.name : 'ไม่ระบุ')) + rowKV('ใครจ่าย', esc(debtWho(d))) +
+      (Number(d.monthly_payment) ? rowKV('เดือนละ', money(d.monthly_payment)) : '') +
+      (d.total_installments ? rowKV('จ่ายแล้ว', st.count + ' / ' + esc(d.total_installments) + ' งวด') : '') +
+      (Number(d.interest_rate) ? rowKV('ดอกเบี้ย', esc(d.interest_rate) + '% ต่อเดือน') : '') +
+      (d.note ? '<p class="small pre">' + esc(d.note) + '</p>' : '') +
+      (d.creditor ? payToHtml(ch) : '') + '</div>' +
+      (isClosed ? '' : '<details class="card" id="payf"><summary>บันทึกการจ่าย</summary>' +
+        '<label>วันที่</label><input id="p_date" type="date" value="' + today() + '">' +
+        '<label>จำนวนที่จ่าย</label><input id="p_amt" inputmode="decimal" value="' + (defAmt ? L.r2(defAmt) : '') + '">' +
+        (showInterest ? '<label>ในนี้เป็นดอกเบี้ย (ถ้ามี)</label><input id="p_int" inputmode="decimal" placeholder="0">' : '') +
+        '<label>คนจ่าย</label><select id="p_by"><option value="A"' + (d.debtor === 'A' ? ' selected' : '') + '>' + esc(n.A) + '</option><option value="B"' + (d.debtor === 'B' ? ' selected' : '') + '>' + esc(n.B) + '</option></select>' +
+        '<label>โน้ต</label><input id="p_note" placeholder="เช่น งวดที่ ' + (st.count + 1) + '">' +
+        '<p></p><button class="btn" id="p_save">บันทึกการจ่าย</button></details>') +
+      '<div class="row" style="gap:10px"><button class="btn ghost" id="d_tick">' + (isClosed ? 'เปิดยอดอีกครั้ง' : 'ปิดยอด') + '</button><button class="btn ghost" id="d_edit">แก้ไข</button></div>' +
+      '<h2>ประวัติการจ่าย (' + pays.length + ')</h2><div class="card list">' + (pays.length ? pays.map(function (i) {
+        return '<div class="item"><div class="grow">' + esc(String(i.date).slice(0, 10)) + (i._pending ? ' <span class="pill">รอส่ง</span>' : '') +
+          '<div class="muted small">' + (i.paid_by ? esc(n[i.paid_by] || i.paid_by) + ' จ่าย' : '') + (Number(i.interest_part) ? ' · ต้น ' + money(i.principal_part) + ' ดอก ' + money(i.interest_part) : '') +
+          (i.note ? ' · ' + esc(i.note) : '') + '</div></div><div class="num">' + money(i.amount) + '</div>' +
+          '<button class="x" data-del="' + esc(i.id) + '" aria-label="ลบการจ่ายนี้">×</button></div>';
+      }).join('') : '<p class="muted">ยังไม่มี</p>') + '</div>' + nav('owe');
+    bindCopy();
+    $('#d_edit').onclick = function () { location.hash = '#debtedit/' + d.id; };
+    $('#d_tick').onclick = function () {
+      if (!confirm(isClosed ? 'เปิดยอดนี้อีกครั้ง?' : 'ปิดยอดนี้?')) return;
+      enqueue({ op: 'debt_update', id: d.id, data: { status: isClosed ? 'open' : 'closed' } }); render();
+    };
+    $$('[data-del]').forEach(function (b) {
+      b.onclick = function () { if (confirm('ลบการจ่ายนี้?')) { enqueue({ op: 'inst_delete', id: b.dataset.del, data: {} }); render(); } };
+    });
+    if (!isClosed) $('#p_save').onclick = function () {
+      var amt, ins = 0;
+      try { amt = C.evaluate($('#p_amt').value.replace(/,/g, '')); } catch (e) { return toast('จำนวนเงินไม่ถูกต้อง'); }
+      if (showInterest && $('#p_int').value.trim()) { try { ins = C.evaluate($('#p_int').value.replace(/,/g, '')); } catch (e) { return toast('ดอกเบี้ยไม่ถูกต้อง'); } }
+      if (!(amt > 0)) return toast('จำนวนเงินต้องมากกว่า 0');
+      if (ins < 0 || ins > amt) return toast('ดอกเบี้ยต้องไม่เกินจำนวนที่จ่าย');
+      enqueue({ op: 'inst_add', id: newId('in_'), data: { debt_id: d.id, date: $('#p_date').value || today(), amount: L.r2(amt), interest_part: L.r2(ins),
+        paid_by: $('#p_by').value, note: $('#p_note').value.trim() } });
+      var left = L.debtStats(d, instList()).remaining;
+      if (left <= 0.005 && confirm('จ่ายครบแล้ว ปิดยอดนี้เลยไหม?')) enqueue({ op: 'debt_update', id: d.id, data: { status: 'closed' } });
+      toast('บันทึกการจ่ายแล้ว'); render();
+    };
+  }
+
+  function renderDebtForm(app, id) {
+    var d = id !== 'new' ? debtList().filter(function (x) { return x.id === id; })[0] : null;
+    if (id !== 'new' && !d) { location.hash = '#owe'; return; }
+    var n = names(), v = d || { group: S.oweTab || 'loan', debtor: 'B', creditor: 'A', channel_id: '' };
+    var chs = activeChannels().slice().sort(bySort);
+    if (d && d.channel_id && !chs.some(function (c) { return c.id === d.channel_id; }) && chById()[d.channel_id]) chs.push(chById()[d.channel_id]);
+    var WHO = [['B>A', n.A + ' จ่ายไปก่อน ' + n.B + ' ต้องคืน ' + n.A], ['A>B', n.B + ' จ่ายไปก่อน ' + n.A + ' ต้องคืน ' + n.B],
+      ['B>', n.B + ' ผ่อน/จ่ายเอง (บัตร/สินเชื่อ)'], ['A>', n.A + ' ผ่อน/จ่ายเอง (บัตร/สินเชื่อ)']];
+    var who = (v.debtor || 'B') + '>' + (v.creditor || '');
+    function val(k) { return esc(v[k] === undefined || v[k] === null ? '' : v[k]); }
+    app.innerHTML = header(d ? 'แก้ไขยอดค้าง' : 'เพิ่มยอดค้าง', '<a href="' + (d ? '#debt/' + esc(d.id) : '#owe') + '" class="muted">‹ กลับ</a>') +
+      '<div class="card"><label>ชื่อรายการ</label><input id="f_name" value="' + val('name') + '">' +
+      '<label>หมวด</label><select id="f_group">' + OWE_GROUPS.map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === (v.group || 'loan') ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select>' +
+      '<label>ช่องทาง</label><select id="f_ch"><option value="">ไม่ระบุ</option>' + chs.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === v.channel_id ? ' selected' : '') + '>' + esc(chLabel(c)) + '</option>'; }).join('') + '</select>' +
+      '<label>ใครจ่าย</label><select id="f_who">' + WHO.map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === who ? ' selected' : '') + '>' + esc(x[1]) + '</option>'; }).join('') + '</select>' +
+      '<label>เงินต้น / ยอดรวม</label><input id="f_pr" inputmode="decimal" value="' + val('principal') + '">' +
+      '<div class="row" style="gap:10px;align-items:flex-start"><div class="grow"><label>ผ่อนเดือนละ (ถ้ามี)</label><input id="f_mon" inputmode="decimal" value="' + val('monthly_payment') + '"></div>' +
+      '<div class="grow"><label>จำนวนงวด</label><input id="f_tot" inputmode="numeric" value="' + val('total_installments') + '"></div></div>' +
+      '<label>ดอกเบี้ย % ต่อเดือน (ถ้ามี)</label><input id="f_rate" inputmode="decimal" value="' + val('interest_rate') + '">' +
+      '<label>โน้ต</label><textarea id="f_note" rows="3">' + val('note') + '</textarea>' +
+      '<p></p><button class="btn" id="f_save">บันทึก</button>' +
+      (d ? '<p></p><button class="btn ghost" id="f_del">ลบรายการนี้</button>' : '') + '</div>' + nav('owe');
+    if (!d) $('#f_ch').onchange = function () {
+      var c = chById()[this.value];
+      $('#f_who').value = c && cardKind(c.kind) ? 'B>' : 'B>A';
+    };
+    function num(sel, label) {
+      var t = $(sel).value.replace(/,/g, '').trim();
+      if (!t) return '';
+      var x; try { x = C.evaluate(t); } catch (e) { throw new Error(label + 'ไม่ถูกต้อง'); }
+      if (x < 0) throw new Error(label + 'ต้องไม่ติดลบ');
+      return x;
+    }
+    $('#f_save').onclick = function () {
+      var name = $('#f_name').value.trim(), data;
+      if (!name) return toast('ใส่ชื่อรายการ');
+      try {
+        var w = $('#f_who').value.split('>');
+        data = { name: name, group: $('#f_group').value, channel_id: $('#f_ch').value, debtor: w[0], creditor: w[1],
+          principal: num('#f_pr', 'ยอดเงิน'), monthly_payment: num('#f_mon', 'ยอดผ่อน'), total_installments: num('#f_tot', 'จำนวนงวด'),
+          interest_rate: num('#f_rate', 'ดอกเบี้ย'), note: $('#f_note').value.trim() };
+      } catch (e) { return toast(e.message); }
+      if (!(data.principal > 0)) return toast('ยอดเงินต้องมากกว่า 0');
+      if (d) { enqueue({ op: 'debt_update', id: d.id, data: data }); location.hash = '#debt/' + d.id; }
+      else {
+        data.sort_order = debtList().reduce(function (m, x) { return Math.max(m, Number(x.sort_order) || 0); }, 0) + 1;
+        S.oweTab = data.group;
+        enqueue({ op: 'debt_add', id: newId('db_'), data: data }); location.hash = '#owe';
+      }
+      toast('บันทึกแล้ว');
+    };
+    if (d) $('#f_del').onclick = function () {
+      if (!confirm('ลบ "' + d.name + '"? ประวัติการจ่ายของรายการนี้จะไม่แสดงอีก')) return;
+      enqueue({ op: 'debt_update', id: d.id, data: { status: 'deleted' } }); toast('ลบแล้ว'); location.hash = '#owe';
+    };
   }
 
   // ---- add / edit form with calculator amount
@@ -751,8 +1096,11 @@
       byAcc[k] = byAcc[k] || { a: 0, b: 0, unknown: 0 };
       byAcc[k].a += x.bill.leftA; byAcc[k].b += x.bill.leftB; byAcc[k].unknown += x.bill.unknown;
     });
-    var debts = (S.data.debts || []).filter(function (d) { return d.status !== 'closed' && Number(d.monthly_payment) > 0; });
+    var debts = (S.data.debts || []).filter(function (d) { return d.status === 'open' && !d.creditor && Number(d.monthly_payment) > 0; });
+    var tiles = cards.slice().sort(bySort);
     app.innerHTML = header('บัตรเครดิต') +
+      (tiles.length ? '<div class="row between"><h2>บัตรของเรา</h2><a href="#channels" class="small">จัดการบัตร ›</a></div><div class="cards hscroll">' + tiles.map(cardTile).join('') + '</div>' +
+        '<p class="muted small">วงเงินคงเหลือคิดจากยอดที่บันทึกในแอปและยังไม่ถึงกำหนดจ่าย เป็นตัวเลขโดยประมาณ</p>' : '') +
       '<div class="row"><button class="btn ghost small" id="pm">‹</button><div class="grow" style="text-align:center"><b>บิลรอบ ' + L.thMonth(S.dueYm) + '</b><div class="muted small">' + label + '</div></div><button class="btn ghost small" id="nm">›</button></div>' +
       (Object.keys(byAcc).length ? '<div class="card"><h2 style="margin-top:0">สรุปยอดโอนเข้าบัญชีจ่ายบัตร</h2>' + Object.keys(byAcc).map(function (k) {
         var x = byAcc[k];
@@ -770,8 +1118,10 @@
           (b.leftB > 0 ? '<button class="btn small" data-pay="B" data-ref="' + esc(b.ref) + '" data-amt="' + b.leftB + '">' + esc(n.B) + ' โอนแล้ว</button>' : (b.b > 0 ? '<span class="pill b">ครบ</span>' : '')) + '</div>' +
           (b.unknown ? '<div class="banner">ยังไม่ระบุคนจ่ายเงิน ' + money(b.unknown) + ' บาท ไปเติมที่หน้ารายการ</div>' : '') + '</div>';
       }).join('') +
-      (debts.length ? '<h2>หนี้ผ่อนรายเดือน</h2>' + debts.map(function (d) {
-        return '<div class="card row between"><span>' + esc(d.name) + '</span><span class="num">' + money(d.monthly_payment) + '</span></div>';
+      (debts.length ? '<h2>ผ่อนกับบัตร/สินเชื่อ</h2>' + debts.map(function (d) {
+        var st = L.debtStats(d, S.data.installments || []);
+        return '<a class="card row between plain" href="#debt/' + esc(d.id) + '"><span>' + esc(d.name) + '<div class="muted small">เดือนละ ' + money(d.monthly_payment) +
+          (d.total_installments ? ' · จ่ายแล้ว ' + st.count + '/' + esc(d.total_installments) + ' งวด' : '') + '</div></span><span class="num">คงเหลือ ' + money(st.remaining) + '</span></a>';
       }).join('') : '') + nav('due');
     $('#pm').onclick = function () { S.dueYm = L.addMonths(S.dueYm, -1); render(); };
     $('#nm').onclick = function () { S.dueYm = L.addMonths(S.dueYm, 1); render(); };
@@ -820,6 +1170,7 @@
       '<div class="card"><div class="row between"><span>เครื่องนี้เป็นของ</span><b>' + esc(n[S.cfg.me]) + ' (' + S.cfg.me + ')</b></div>' +
       '<div class="row between"><span>รอส่งเข้า Sheet</span><b>' + S.queue.length + '</b></div>' +
       '<div class="row between"><span>ใครเพิ่ม/แก้/ลบอะไร</span><a href="#history">ดูประวัติการแก้ไข ›</a></div>' +
+      '<div class="row between"><span>บัตรและช่องทางจ่าย</span><a href="#channels">จัดการช่องทางจ่าย ›</a></div>' +
       '<p></p><button class="btn ghost" id="sync">ซิงก์ตอนนี้</button></div>' +
       '<h2>รายการประจำ</h2><div class="card list">' + (rec.length ? rec.map(function (r) {
         return '<div class="item"><div class="grow">' + esc(r.description) + '<div class="muted small">ทุกวันที่ ' + esc(r.day_of_month) + ' · ' + esc(chLabel(chs[r.channel_id])) + ' · ครั้งถัดไป ' + esc(r.next_date) + '</div></div>' +
