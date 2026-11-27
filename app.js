@@ -435,7 +435,7 @@
         return '<option value="' + y + '"' + (ym.slice(0, 4) === y ? ' selected' : '') + '>' + (Number(y) + 543) + '</option>';
       }).join('') + '</select></div>' +
       (unfilled ? '<a href="#list" id="gofill" class="banner" style="display:block;text-decoration:none">ยังไม่ระบุคนจ่ายเงิน ' + unfilled + ' รายการ แตะเพื่อเติม</a>' : '') +
-      '<div class="card swipe" id="sw"><div class="row between"><span class="muted">' + L.thMonth(ym) + '</span><span class="muted small">ปัดซ้าย-ขวาเพื่อเปลี่ยนเดือน</span></div>' +
+      '<div id="mview" class="swipe"><div class="card" id="sw"><div class="row between"><span class="muted">' + L.thMonth(ym) + '</span><span class="muted small">ปัดซ้าย-ขวาเพื่อเปลี่ยนเดือน</span></div>' +
       '<div class="big num">' + money(s.total) + '</div>' +
       '<div class="muted small">' + s.count + ' รายการ' + (diff === null ? '' : ' · <span class="' + (diff > 0 ? 'up' : 'down') + '">' + (diff > 0 ? '▲' : '▼') + Math.abs(diff).toFixed(2) + '%</span> จากเดือนก่อน') + '</div>' +
       '<div class="row" style="margin-top:10px;gap:14px"><span class="pill a">' + esc(n.A) + ' จ่าย ' + money(s.paidA) + '</span><span class="pill b">' + esc(n.B) + ' จ่าย ' + money(s.paidB) + '</span>' +
@@ -444,17 +444,55 @@
         return '<div class="bar' + (b[0] === ym ? ' cur' : '') + '"><i style="height:' + (max ? Math.max(2, b[1] / max * 100) : 2) + '%"></i>' + L.thMonth(b[0]).split(' ')[0] + '</div>';
       }).join('') + '</div></div>' +
       '<div class="card"><h2 style="margin-top:0">ตามหมวดหมู่</h2>' + catPie(s.byCat, s.total, function (id) { return id ? (cats[id] ? cats[id].name : id) : 'ยังไม่ระบุหมวด'; }) + '</div>' +
-      '<div class="card"><h2 style="margin-top:0">ตามช่องทางจ่าย</h2>' + breakdown(s.byCh, function (id) { return chLabel(chs[id]); }) + '</div>' + nav('home');
-    function setMonth(m) { S.month = m; render(); }
+      '<div class="card"><h2 style="margin-top:0">ตามช่องทางจ่าย</h2>' + breakdown(s.byCh, function (id) { return chLabel(chs[id]); }) + '</div></div>' + nav('home');
+    var mv = $('#mview'), calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // new month slides in from the side the finger moved away from
+    if (S.swipeIn && !calm) {
+      mv.style.transition = 'none';
+      mv.style.transform = 'translateX(' + (S.swipeIn > 0 ? 35 : -35) + '%)'; mv.style.opacity = '0';
+      void mv.offsetWidth;
+      mv.style.transition = 'transform .24s cubic-bezier(.2,.8,.2,1), opacity .24s ease-out';
+      mv.style.transform = ''; mv.style.opacity = '';
+    }
+    S.swipeIn = 0;
+    function setMonth(m) { S.swipeIn = m > ym ? 1 : m < ym ? -1 : 0; S.month = m; render(); }
     $('#mm').onchange = $('#yy').onchange = function () { setMonth($('#yy').value + '-' + $('#mm').value); };
     if ($('#gofill')) $('#gofill').onclick = function () { S.listFilter = 'unfilled'; };
     bindPie(s.total);
-    var x0 = null, sw = $('#sw');
-    sw.addEventListener('touchstart', function (e) { x0 = e.touches[0].clientX; }, { passive: true });
-    sw.addEventListener('touchend', function (e) {
-      if (x0 === null) return; var dx = e.changedTouches[0].clientX - x0; x0 = null;
-      if (Math.abs(dx) > 50) setMonth(L.addMonths(ym, dx < 0 ? 1 : -1));
-    });
+    // drag follows the finger; past the threshold it slides out and the next month slides in
+    var x0 = null, y0 = 0, t0 = 0, dx = 0, lock = null, busy = false;
+    mv.addEventListener('touchstart', function (e) {
+      if (busy || e.touches.length > 1) return;
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); dx = 0; lock = null;
+      mv.style.transition = 'none';
+    }, { passive: true });
+    mv.addEventListener('touchmove', function (e) {
+      if (x0 === null) return;
+      var mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+      if (!lock && (Math.abs(mx) > 8 || Math.abs(my) > 8)) lock = Math.abs(mx) > Math.abs(my) ? 'h' : 'v';
+      if (lock !== 'h') return;
+      dx = mx;
+      mv.style.transform = 'translateX(' + dx + 'px)';
+      mv.style.opacity = String(Math.max(0.35, 1 - Math.abs(dx) / (mv.offsetWidth * 1.4)));
+    }, { passive: true });
+    function endDrag() {
+      if (x0 === null) return;
+      var fast = Math.abs(dx) > 30 && Date.now() - t0 < 250, go = lock === 'h' && (Math.abs(dx) > mv.offsetWidth * 0.22 || fast);
+      x0 = null;
+      if (!go) {
+        mv.style.transition = 'transform .2s ease-out, opacity .2s ease-out';
+        mv.style.transform = ''; mv.style.opacity = '';
+        return;
+      }
+      var dir = dx < 0 ? 1 : -1, next = L.addMonths(ym, dir);
+      if (calm) return setMonth(next);
+      busy = true;
+      mv.style.transition = 'transform .16s ease-in, opacity .16s ease-in';
+      mv.style.transform = 'translateX(' + (dir > 0 ? -100 : 100) + '%)'; mv.style.opacity = '0';
+      setTimeout(function () { setMonth(next); }, 160);
+    }
+    mv.addEventListener('touchend', endDrag);
+    mv.addEventListener('touchcancel', endDrag);
   }
 
   // ---- list
@@ -497,9 +535,8 @@
     var n = names(), cats = (S.data.categories || []).filter(function (c) { return c.active !== false; });
     var startVal = t ? (Number(v.amount) || 0).toFixed(2) : (v.amount_expr || '');
     app.innerHTML = header(t ? 'แก้ไขรายการ' : 'บันทึกค่าใช้จ่าย', '<a href="#list" class="muted">ยกเลิก</a>') +
-      '<label>จำนวนเงิน (กด + − × ÷ % แล้วกด = ได้)</label>' +
-      '<input id="amt" class="amount" inputmode="decimal" autocomplete="off" value="' + esc(startVal) + '" placeholder="0.00">' +
-      '<div class="calcbar">' + ['+', '−', '×', '÷', '(', ')', '%', '='].map(function (k) { return '<button type="button" data-c="' + k + '">' + k + '</button>'; }).join('') + '</div>' +
+      '<label>จำนวนเงิน (แตะเพื่อเปิดแป้นคิดเลข)</label>' +
+      '<input id="amt" class="amount" inputmode="none" autocomplete="off" value="' + esc(startVal) + '" placeholder="0.00">' +
       '<div class="preview muted" id="pv"></div>' +
       '<label>รายการ</label><input id="desc" value="' + esc(v.description) + '" placeholder="เช่น ข้าวเย็น, Grab" autocomplete="off">' +
       '<label>วันที่</label><input id="date" type="date" value="' + esc(v.date) + '">' +
@@ -514,12 +551,21 @@
       '<div class="muted small" id="pbh" style="margin-top:6px"></div>' +
       '<label>หมายเหตุ</label><input id="note" value="' + esc(v.note) + '">' +
       '<p></p><button class="btn" id="save">บันทึก</button>' +
-      (t ? '<p></p><button class="btn danger" id="del">ลบรายการนี้</button>' : '') + nav('add');
+      (t ? '<p></p><button class="btn danger" id="del">ลบรายการนี้</button>' : '') + nav('add') +
+      '<div class="keypad" id="kp" aria-hidden="true"><div class="kp-pv" id="kpv"></div><div class="kp-grid">' + [["C", "(", ")", "÷"], ["7", "8", "9", "×"], ["4", "5", "6", "−"], ["1", "2", "3", "+"], [".", "0", "⌫", "%"]].map(function (row) {
+        return row.map(function (k) {
+          var cls = /[0-9.]/.test(k) ? 'd' : k === 'C' || k === '⌫' ? 'f' : 'o';
+          return '<button type="button" class="' + cls + '" data-k="' + k + '">' + k + '</button>';
+        }).join('');
+      }).join('') + '<button type="button" class="f" data-k="done">ซ่อน</button><button type="button" class="eq" data-k="=">=</button></div></div>';
 
     var paidBy = v.paid_by || '';
     var amt = $('#amt'), lastExpr = v.amount_expr || '';
     function isExpr(s) { return /[+\-−×÷*/()%]/.test(String(s).replace(/^-/, '')); }
     function preview() {
+      var r = previewInner(); $('#kpv').textContent = $('#pv').textContent; $('#kpv').className = 'kp-pv ' + $('#pv').className.replace('preview', ''); return r;
+    }
+    function previewInner() {
       var s = amt.value.replace(/=/g, '').trim(), pv = $('#pv');
       if (!s) { pv.textContent = ''; pv.className = 'preview muted'; return null; }
       try { var r = C.evaluate(s); pv.textContent = isExpr(s) ? '= ' + money(r) : ''; pv.className = 'preview muted'; return r; }
@@ -541,14 +587,32 @@
     amt.oninput = function () { if (amt.value.indexOf('=') >= 0) equals(); else preview(); };
     amt.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); equals(); } };
     preview();
-    $$('.calcbar button').forEach(function (b) {
+    var kp = $('#kp');
+    function kpShow(on) {
+      kp.classList.toggle('open', on); document.body.classList.toggle('kp-open', on);
+      if (on) setTimeout(function () { amt.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 50);
+    }
+    amt.addEventListener('focus', function () { kpShow(true); });
+    amt.addEventListener('blur', function () { kpShow(false); });
+    kp.addEventListener('pointerdown', function (e) { e.preventDefault(); });   // keep focus (and the caret) in the amount box
+    kp.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    $$('button', kp).forEach(function (b) {
       b.onclick = function () {
-        if (b.dataset.c === '=') { amt.focus(); equals(); return; }
-        var s = amt.selectionStart === null ? amt.value.length : amt.selectionStart, e = amt.selectionEnd === null ? s : amt.selectionEnd;
-        amt.value = amt.value.slice(0, s) + b.dataset.c + amt.value.slice(e);
-        amt.focus(); amt.setSelectionRange(s + 1, s + 1); preview();
+        var k = b.dataset.k, v0 = amt.value;
+        var s = amt.selectionStart === null ? v0.length : amt.selectionStart, e = amt.selectionEnd === null ? s : amt.selectionEnd;
+        if (document.activeElement !== amt) { amt.focus(); s = e = v0.length; }
+        if (k === 'done') { amt.blur(); return; }
+        if (k === '=') { equals(); return; }
+        if (k === 'C') { amt.value = ''; s = 0; }
+        else if (k === '⌫') {
+          if (s !== e) { amt.value = v0.slice(0, s) + v0.slice(e); }
+          else if (s > 0) { amt.value = v0.slice(0, s - 1) + v0.slice(s); s--; }
+        } else { amt.value = v0.slice(0, s) + k + v0.slice(e); s += k.length; }
+        amt.setSelectionRange(s, s); preview();
+        if (navigator.vibrate) try { navigator.vibrate(8); } catch (x) {}
       };
     });
+    if (!t) setTimeout(function () { amt.focus(); }, 0);
     function payerHint() {
       var c = chById()[$('#ch').value], h = $('#pbh');
       h.textContent = paidBy && c && c.settle_rule === 'card_split' ? 'ยอดนี้จะรวมอยู่ในบิล ' + chLabel(c) + ' ที่ ' + n[paidBy] + ' ต้องจ่าย' : '';

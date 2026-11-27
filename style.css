@@ -68,8 +68,6 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand-soft)
 .seg { display: flex; gap: 6px; }
 .seg button { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); }
 .seg button.on { background: var(--brand); color: var(--on-brand); border-color: var(--brand); }
-.calcbar { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin-top: 6px; }
-.calcbar button { padding: 10px 0; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-size: 18px; }
 .amount { font-size: 26px; font-weight: 700; text-align: right; }
 .preview { text-align: right; min-height: 20px; font-size: 14px; }
 .preview.err { color: var(--bad); }
@@ -92,7 +90,7 @@ nav.tabs a.add b { background: var(--brand); color: var(--on-brand); width: 44px
 .pinpad button { height: 64px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); font-size: 24px; }
 .dots { text-align: center; font-size: 28px; letter-spacing: 10px; min-height: 40px; }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(90px + var(--safe-b)); background: var(--ink); color: var(--bg);
-  padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 20; max-width: 90vw; }
+  padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 50; max-width: 90vw; }
 .modal { position: fixed; inset: 0; background: rgba(15, 23, 42, .45); display: flex; align-items: flex-end; justify-content: center; z-index: 15; }
 .modal .sheet { background: var(--card); width: 100%; max-width: 560px; border-radius: 18px 18px 0 0; padding: 18px 16px calc(18px + var(--safe-b)); max-height: 90vh; overflow: auto; }
 .banner { background: var(--warn-soft); color: var(--warn); border-radius: 10px; padding: 8px 12px; font-size: 13px; margin: 8px 0; }
@@ -103,7 +101,6 @@ nav.tabs a.add b { background: var(--brand); color: var(--on-brand); width: 44px
 .themes .sw { display: flex; height: 22px; border-radius: 6px; overflow: hidden; margin-bottom: 4px; border: 1px solid rgba(0,0,0,.08); }
 .themes .sw i { flex: 1; }
 
-.calcbar button[data-c="="] { background: var(--brand); color: var(--on-brand); border-color: var(--brand); font-weight: 600; }
 .pie { display: flex; justify-content: center; margin: 4px 0 8px; }
 .pie svg { width: 180px; height: 180px; }
 .pie [data-i] { cursor: pointer; transition: opacity .15s; }
@@ -114,3 +111,19 @@ nav.tabs a.add b { background: var(--brand); color: var(--on-brand); width: 44px
 .legend .lg i { width: 12px; height: 12px; border-radius: 3px; flex: none; }
 .legend .lg .num { min-width: 84px; text-align: right; }
 .dim { opacity: .3; }
+
+/* in-app calculator keypad: replaces the phone keyboard for the amount box */
+.keypad { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: var(--bg); border-top: 1px solid var(--line);
+  padding: 8px 10px calc(10px + var(--safe-b)); transform: translateY(105%); transition: transform .2s ease-out; box-shadow: 0 -6px 20px rgba(0,0,0,.08); }
+.keypad.open { transform: none; }
+.kp-pv { text-align: right; min-height: 18px; font-size: 13px; color: var(--muted); padding: 0 4px 6px; }
+.kp-pv.err { color: var(--bad); }
+.kp-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; max-width: 520px; margin: 0 auto; }
+.kp-grid button { height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 22px; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.kp-grid button:active { filter: brightness(.92); }
+.kp-grid button.o { background: var(--brand-soft); color: var(--brand-ink); font-weight: 600; }
+.kp-grid button.f { font-size: 16px; color: var(--muted); }
+.kp-grid button.eq { grid-column: span 3; background: var(--brand); color: var(--on-brand); border-color: var(--brand); font-weight: 700; }
+body.kp-open { padding-bottom: 360px; }
+#mview { will-change: transform; }
+body.kp-open .toast { bottom: auto; top: calc(16px + var(--safe-t)); }
