@@ -4,6 +4,22 @@
   var L = window.KTLogic, C = window.KTCalc;
   var IDLE_MS = 5 * 60 * 1000, LOCAL_MAX_FAILS = 5, LOCAL_LOCK_MS = 5 * 60 * 1000, PIN_MIN = 6;
 
+  // ------------------------------------------------------------ themes (per device)
+  var THEMES = [
+    { id: 'ivory', name: 'Ivory', sw: ['#faf6ef', '#6f4e37', '#ecdcc8'] },
+    { id: 'beige', name: 'เบจ+ดำ', sw: ['#f3ede3', '#111111', '#8b5e3c'] },
+    { id: 'espresso', name: 'Espresso', sw: ['#1c1714', '#d9c2a3', '#4a3b2f'] },
+    { id: 'pink', name: 'ชมพู', sw: ['#fff5f8', '#c9557f', '#fbe1ea'] },
+    { id: 'peach', name: 'พีช', sw: ['#fff7f2', '#c8643d', '#fde3d6'] }
+  ];
+  function applyTheme(id) {
+    var t = THEMES.filter(function (x) { return x.id === id; })[0] || THEMES[0];
+    document.documentElement.setAttribute('data-theme', t.id);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', t.sw[0]);
+    return t.id;
+  }
+
   // ------------------------------------------------------------ storage
   var LS = {
     get: function (k, d) { try { var v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -28,6 +44,7 @@
   };
 
   function save() { LS.set('kt_data', S.data); LS.set('kt_queue', S.queue); }
+  applyTheme(LS.get('kt_theme', 'ivory'));
   function $(sel, el) { return (el || document).querySelector(sel); }
   function $$(sel, el) { return Array.prototype.slice.call((el || document).querySelectorAll(sel)); }
   function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -556,7 +573,12 @@
   // ---- settings
   function renderSettings(app) {
     var n = names(), rec = (S.data.recurring || []).filter(function (r) { return r.active !== false && r.active !== 'FALSE'; }), chs = chById();
+    var curTheme = LS.get('kt_theme', 'ivory');
     app.innerHTML = header('ตั้งค่า', '<a href="#home" class="muted">เสร็จ</a>') +
+      '<div class="card"><div class="muted small" style="margin-bottom:8px">ธีมสี (ตั้งแยกแต่ละเครื่อง)</div><div class="themes">' + THEMES.map(function (t) {
+        return '<button data-theme-id="' + t.id + '" class="' + (t.id === curTheme ? 'on' : '') + '"><div class="sw">' +
+          t.sw.map(function (c) { return '<i style="background:' + c + '"></i>'; }).join('') + '</div>' + esc(t.name) + '</button>';
+      }).join('') + '</div></div>' +
       '<div class="card"><div class="row between"><span>เครื่องนี้เป็นของ</span><b>' + esc(n[S.cfg.me]) + ' (' + S.cfg.me + ')</b></div>' +
       '<div class="row between"><span>รอส่งเข้า Sheet</span><b>' + S.queue.length + '</b></div>' +
       '<p></p><button class="btn ghost" id="sync">ซิงก์ตอนนี้</button></div>' +
@@ -576,12 +598,13 @@
       '<p></p><button class="btn" id="chpin">เปลี่ยน PIN</button></details>' +
       '<div class="card"><button class="btn ghost" id="lock">ล็อกตอนนี้</button><p></p><button class="btn ghost" id="reset">ล้างข้อมูลในเครื่องนี้</button>' +
       '<p class="muted small">ลิงก์ API: ' + esc(S.cfg.apiUrl.slice(0, 48)) + '…</p></div>' + nav('');
+    $$('[data-theme-id]').forEach(function (b) { b.onclick = function () { LS.set('kt_theme', applyTheme(b.dataset.themeId)); render(); }; });
     $('#sync').onclick = function () { sync(false).then(function () { toast('ซิงก์แล้ว'); }); };
     $('#lock').onclick = function () { S.unlocked = false; location.hash = '#home'; render(); };
     $('#reset').onclick = function () {
       if (S.queue.length && !confirm('ยังมี ' + S.queue.length + ' รายการที่ยังไม่ส่งเข้า Sheet จะหายไป ยืนยันไหม?')) return;
       if (!confirm('ล้างข้อมูลและการตั้งค่าในเครื่องนี้?')) return;
-      ['kt_cfg', 'kt_token', 'kt_data', 'kt_queue', 'kt_pinv', 'kt_lastch', 'kt_lfail', 'kt_llock'].forEach(LS.del);
+      ['kt_cfg', 'kt_token', 'kt_data', 'kt_queue', 'kt_pinv', 'kt_lastch', 'kt_lfail', 'kt_llock', 'kt_theme'].forEach(LS.del);
       location.hash = ''; location.reload();
     };
     $$('[data-stop]').forEach(function (b) { b.onclick = function () { if (confirm('หยุดรายการประจำนี้?')) { enqueue({ op: 'rec_stop', id: b.dataset.stop, data: {} }); render(); } }; });
