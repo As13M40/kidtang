@@ -1,0 +1,653 @@
+/* kidtang — PWA client. Talks to the Apps Script API; keeps a local copy and an offline queue. */
+(function () {
+  'use strict';
+  var L = window.KTLogic, C = window.KTCalc;
+  var IDLE_MS = 5 * 60 * 1000, LOCAL_MAX_FAILS = 5, LOCAL_LOCK_MS = 5 * 60 * 1000, PIN_MIN = 6;
+
+  // ------------------------------------------------------------ storage
+  var LS = {
+    get: function (k, d) { try { var v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { localStorage.setItem(k, JSON.stringify(v)); },
+    del: function (k) { localStorage.removeItem(k); }
+  };
+
+  var S = {
+    cfg: LS.get('kt_cfg', null),            // { apiUrl, me: 'A'|'B' }
+    token: LS.get('kt_token', null),
+    data: LS.get('kt_data', null),          // last bootstrap + local changes
+    queue: LS.get('kt_queue', []),          // ops waiting to be sent
+    unlocked: false,
+    lastActive: Date.now(),
+    month: L.ym(L.isoOf(new Date())),
+    dueYm: L.ym(L.isoOf(new Date())),
+    listFilter: 'all',
+    listQuery: '',
+    syncing: false,
+    afterSave: null,
+    prefill: null
+  };
+
+  function save() { LS.set('kt_data', S.data); LS.set('kt_queue', S.queue); }
+  function $(sel, el) { return (el || document).querySelector(sel); }
+  function $$(sel, el) { return Array.prototype.slice.call((el || document).querySelectorAll(sel)); }
+  function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function money(n) { return (Number(n) || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function today() { return L.isoOf(new Date()); }
+  function newId(prefix) {
+    var r = (window.crypto && crypto.randomUUID) ? crypto.randomUUID().replace(/-/g, '').slice(0, 10) : Math.random().toString(36).slice(2, 12);
+    return prefix + Date.now().toString(36) + r;
+  }
+  function toast(msg, ms) {
+    var t = $('#toast'); t.textContent = msg; t.hidden = false;
+    clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, ms || 2600);
+  }
+  function names() {
+    var s = (S.data && S.data.settings) || {};
+    return { A: s.user_a_name || 'A', B: s.user_b_name || 'B' };
+  }
+  function chById() { var o = {}; ((S.data && S.data.channels) || []).forEach(function (c) { o[c.id] = c; }); return o; }
+  function catById() { var o = {}; ((S.data && S.data.categories) || []).forEach(function (c) { o[c.id] = c; }); return o; }
+  function chLabel(c) { return c ? c.name + (c.last4 ? ' ••' + c.last4 : '') : 'ไม่ระบุช่องทาง'; }
+  function activeChannels() { return ((S.data && S.data.channels) || []).filter(function (c) { return c.active !== false && c.active !== 'FALSE'; }); }
+  function txs() { return (S.data && S.data.transactions) || []; }
+
+  // ------------------------------------------------------------ crypto for offline unlock
+  function b64(buf) { return btoa(String.fromCharCode.apply(null, new Uint8Array(buf))); }
+  function unb64(s) { return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); }
+  function pbkdf2(pin, saltB64) {
+    var enc = new TextEncoder();
+    return crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']).then(function (key) {
+      return crypto.subtle.deriveBits({ name: 'PBKDF2', salt: unb64(saltB64), iterations: 200000, hash: 'SHA-256' }, key, 256);
+    }).then(b64);
+  }
+  function storeLocalVerifier(pin) {
+    var salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+    return pbkdf2(pin, salt).then(function (h) { LS.set('kt_pinv', { salt: salt, hash: h }); LS.del('kt_lfail'); LS.del('kt_llock'); });
+  }
+
+  // ------------------------------------------------------------ API
+  function api(action, payload) {
+    var body = Object.assign({ action: action, token: S.token }, payload || {});
+    return fetch(S.cfg.apiUrl, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' })
+      .then(function (r) { if (!r.ok) throw new Error('http_' + r.status); return r.json(); })
+      .then(function (res) {
+        if (res && res.error === 'unauthorized') {
+          S.token = null; LS.del('kt_token');
+          if (S.unlocked) { S.unlocked = false; toast('เซสชันหมดอายุ ใส่ PIN อีกครั้ง'); render(); }
+        }
+        return res;
+      });
+  }
+
+  function sync(quiet) {
+    if (S.syncing || !S.token || !navigator.onLine || !S.cfg) return Promise.resolve();
+    S.syncing = true;
+    var sending = S.queue.slice(0, 50);
+    var p = sending.length ? api('batch', { ops: sending }) : Promise.resolve({ ok: true, results: [] });
+    return p.then(function (res) {
+      if (!res.ok) throw new Error(res.error || 'sync_failed');
+      var failed = res.results.filter(function (r) { return !r.ok; });
+      // the server answers every op it was sent (ok, duplicate or rejected); ops added meanwhile stay queued
+      S.queue = S.queue.slice(sending.length);
+      if (failed.length) toast('บันทึกไม่สำเร็จ ' + failed.length + ' รายการ: ' + failed[0].error, 5000);
+      return api('bootstrap');
+    }).then(function (boot) {
+      if (!boot || !boot.ok) return;
+      S.data = boot;
+      S.queue.forEach(applyLocal); // still-pending ops stay visible
+      save();
+      if (S.queue.length) return;  // more to send: next round
+    }).catch(function (e) {
+      if (!quiet) toast('ซิงก์ไม่สำเร็จ จะลองใหม่เมื่อมีเน็ต');
+    }).then(function () {
+      S.syncing = false;
+      if (S.queue.length && navigator.onLine && S.token) setTimeout(function () { sync(true); }, 500);
+      if (S.unlocked) { render(); checkRecurring(); }
+    });
+  }
+
+  function enqueue(op) {
+    op.by = S.cfg.me;
+    S.queue.push(op);
+    applyLocal(op);
+    save();
+    sync(true);
+  }
+
+  function applyLocal(op) {
+    if (!S.data) return;
+    var d = op.data || {}, ch = chById();
+    function find(list, id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return i; return -1; }
+    switch (op.op) {
+      case 'tx_add':
+        if (find(S.data.transactions, op.id) >= 0) return;
+        S.data.transactions.push(Object.assign({ id: op.id, created_by: op.by }, d,
+          { billing_cycle: L.billingCycle(d.date, ch[d.channel_id]), _pending: true }));
+        break;
+      case 'tx_update': {
+        var i = find(S.data.transactions, op.id);
+        if (i < 0) return;
+        var t = Object.assign(S.data.transactions[i], d, { _pending: true });
+        t.billing_cycle = L.billingCycle(t.date, ch[t.channel_id]);
+        break;
+      }
+      case 'tx_delete': {
+        var j = find(S.data.transactions, op.id);
+        if (j >= 0) S.data.transactions.splice(j, 1);
+        break;
+      }
+      case 'settle_add':
+        if (find(S.data.settlements, op.id) < 0) S.data.settlements.push(Object.assign({ id: op.id }, d));
+        break;
+      case 'rec_add':
+        if (find(S.data.recurring, op.id) < 0) S.data.recurring.push(Object.assign({ id: op.id, active: true }, d));
+        break;
+      case 'rec_set_next': {
+        var k = find(S.data.recurring, op.id);
+        if (k >= 0) S.data.recurring[k].next_date = d.next_date;
+        break;
+      }
+      case 'rec_stop': {
+        var m = find(S.data.recurring, op.id);
+        if (m >= 0) S.data.recurring[m].active = false;
+        break;
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ lock / idle
+  function touch() { S.lastActive = Date.now(); }
+  ['pointerdown', 'keydown', 'touchstart'].forEach(function (ev) { document.addEventListener(ev, touch, { passive: true }); });
+  function idleCheck() {
+    if (S.unlocked && Date.now() - S.lastActive > IDLE_MS) { S.unlocked = false; render(); }
+  }
+  setInterval(idleCheck, 15000);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') { idleCheck(); if (S.unlocked) sync(true); }
+  });
+  window.addEventListener('online', function () { if (S.unlocked) sync(true); });
+  window.addEventListener('hashchange', function () { if (S.unlocked) render(); });
+
+  function unlockWith(pin, onErr) {
+    if (navigator.onLine) {
+      return api('login', { pin: pin }).then(function (res) {
+        if (res.ok) {
+          S.token = res.token; LS.set('kt_token', res.token);
+          return storeLocalVerifier(pin).then(function () { afterUnlock(); });
+        }
+        if (res.error === 'locked') return onErr('ใส่ผิดเกินกำหนด ล็อกอีก ' + Math.ceil(res.retry_after_sec / 60) + ' นาที');
+        if (res.error === 'wrong_pin') return onErr('PIN ไม่ถูกต้อง เหลืออีก ' + res.attempts_left + ' ครั้ง');
+        if (res.error === 'pin_not_set') return onErr('ยังไม่ได้ตั้ง PIN ฝั่ง Apps Script (ดูคู่มือใน README)');
+        return onErr('เข้าใช้ไม่ได้: ' + (res.error || 'unknown'));
+      }).catch(function () { return offlineUnlock(pin, onErr); });
+    }
+    return offlineUnlock(pin, onErr);
+  }
+
+  function offlineUnlock(pin, onErr) {
+    var v = LS.get('kt_pinv', null), lockUntil = LS.get('kt_llock', 0);
+    if (!v) return onErr('ออฟไลน์อยู่ และเครื่องนี้ยังไม่เคยเข้าใช้ตอนออนไลน์');
+    if (lockUntil > Date.now()) return onErr('ใส่ผิดเกินกำหนด ล็อกอีก ' + Math.ceil((lockUntil - Date.now()) / 60000) + ' นาที');
+    return pbkdf2(pin, v.salt).then(function (h) {
+      if (h === v.hash) { LS.del('kt_lfail'); afterUnlock(); toast('ออฟไลน์: รายการใหม่จะส่งเมื่อมีเน็ต'); return; }
+      var f = LS.get('kt_lfail', 0) + 1;
+      if (f >= LOCAL_MAX_FAILS) { LS.set('kt_llock', Date.now() + LOCAL_LOCK_MS); LS.del('kt_lfail'); return onErr('ใส่ผิดเกินกำหนด ล็อก 5 นาที'); }
+      LS.set('kt_lfail', f);
+      onErr('PIN ไม่ถูกต้อง เหลืออีก ' + (LOCAL_MAX_FAILS - f) + ' ครั้ง');
+    });
+  }
+
+  function afterUnlock() {
+    S.unlocked = true; touch();
+    if (!S.data) { $('#app').innerHTML = '<div class="center muted">กำลังโหลดข้อมูล…</div>'; }
+    else render();
+    sync(false);
+  }
+
+  // ------------------------------------------------------------ screens
+  function render() {
+    var app = $('#app');
+    if (!S.cfg) return renderSetup(app);
+    if (!S.unlocked) return renderLock(app);
+    if (!S.data) { app.innerHTML = '<div class="center muted">ยังไม่มีข้อมูล ต่อเน็ตแล้วลองใหม่</div>' + nav(''); return; }
+    var route = (location.hash || '#home').slice(1).split('/');
+    var page = route[0];
+    if (page === 'add') return renderForm(app, null);
+    if (page === 'edit') return renderForm(app, route[1]);
+    if (page === 'list') return renderList(app);
+    if (page === 'due') return renderDue(app);
+    if (page === 'settle') return renderSettle(app);
+    if (page === 'settings') return renderSettings(app);
+    return renderHome(app);
+  }
+
+  function nav(on) {
+    var items = [['home', '⌂', 'ภาพรวม'], ['list', '☰', 'รายการ'], ['add', '+', 'บันทึก'], ['due', '◷', 'ต้องจ่าย'], ['settle', '⇄', 'ใครค้างใคร']];
+    return '<nav class="tabs">' + items.map(function (i) {
+      return '<a href="#' + i[0] + '" class="' + (on === i[0] ? 'on ' : '') + (i[0] === 'add' ? 'add' : '') + '"><b>' + i[1] + '</b>' + i[2] + '</a>';
+    }).join('') + '</nav>';
+  }
+
+  function header(title, right) {
+    return '<div class="row between"><h1>' + esc(title) + '</h1>' + (right || '<a href="#settings" class="muted" aria-label="ตั้งค่า">⚙︎ ตั้งค่า</a>') + '</div>' +
+      (S.queue.length ? '<div class="banner">รอส่งเข้า Sheet ' + S.queue.length + ' รายการ' + (navigator.onLine ? '' : ' (ออฟไลน์)') + '</div>' : '');
+  }
+
+  // ---- setup (first run on this device)
+  function renderSetup(app) {
+    app.innerHTML = '<h1>ตั้งค่าเครื่องนี้</h1><p class="muted">ทำครั้งเดียวต่อเครื่อง</p>' +
+      '<label>ลิงก์ Apps Script (ลงท้ายด้วย /exec)</label><input id="u" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">' +
+      '<label>เครื่องนี้เป็นของ</label><div class="seg" id="me"><button data-v="A">A</button><button data-v="B">B</button></div>' +
+      '<p></p><button class="btn" id="go">บันทึก</button>';
+    var me = '';
+    $$('#me button').forEach(function (b) { b.onclick = function () { me = b.dataset.v; $$('#me button').forEach(function (x) { x.classList.toggle('on', x === b); }); }; });
+    $('#go').onclick = function () {
+      var u = $('#u').value.trim();
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)) return toast('ลิงก์ต้องเป็น https://script.google.com/macros/s/…/exec');
+      if (!me) return toast('เลือก A หรือ B');
+      S.cfg = { apiUrl: u, me: me }; LS.set('kt_cfg', S.cfg); render();
+    };
+  }
+
+  // ---- PIN lock
+  function renderLock(app) {
+    var pin = '', msg = '';
+    function draw() {
+      app.innerHTML = '<div style="padding-top:8vh"><h1 style="text-align:center">kidtang</h1>' +
+        '<p class="muted" style="text-align:center">ใส่ PIN (' + PIN_MIN + ' หลักขึ้นไป)</p>' +
+        '<div class="dots">' + (pin ? pin.replace(/./g, '●') : '&nbsp;') + '</div>' +
+        '<p style="text-align:center;color:var(--bad);min-height:22px">' + esc(msg) + '</p>' +
+        '<div class="pinpad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 'del', 0, 'ok'].map(function (k) {
+          return '<button data-k="' + k + '">' + (k === 'del' ? '⌫' : k === 'ok' ? 'ตกลง' : k) + '</button>';
+        }).join('') + '</div>' +
+        '<p style="text-align:center"><a href="#" id="forgot">ลืม PIN</a></p></div>';
+      $$('.pinpad button').forEach(function (b) {
+        b.onclick = function () {
+          var k = b.dataset.k;
+          if (k === 'del') pin = pin.slice(0, -1);
+          else if (k === 'ok') return submit();
+          else if (pin.length < 12) pin += k;
+          msg = ''; draw();
+        };
+      });
+      $('#forgot').onclick = function (e) { e.preventDefault(); renderReset(app); };
+    }
+    function submit() {
+      if (pin.length < PIN_MIN) { msg = 'PIN ต้องมีอย่างน้อย ' + PIN_MIN + ' หลัก'; return draw(); }
+      msg = 'กำลังตรวจสอบ…'; draw();
+      var p = pin; pin = '';
+      unlockWith(p, function (m) { msg = m; draw(); });
+    }
+    draw();
+  }
+
+  // ---- forgot PIN: emailed 6-digit code
+  function renderReset(app) {
+    var n = names();
+    app.innerHTML = '<h1>รีเซ็ต PIN</h1><p class="muted">ส่งรหัสยืนยัน 6 หลักไปที่อีเมลที่ลงทะเบียนไว้</p>' +
+      '<label>ส่งรหัสไปที่อีเมลของ</label><div class="seg" id="who"><button data-v="A">' + esc(n.A) + ' (A)</button><button data-v="B">' + esc(n.B) + ' (B)</button></div>' +
+      '<p></p><button class="btn" id="send">ส่งรหัส</button><p class="muted small" id="sent"></p>' +
+      '<label>รหัสยืนยัน 6 หลัก</label><input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">' +
+      '<label>PIN ใหม่ (' + PIN_MIN + ' หลักขึ้นไป)</label><input id="p1" type="password" inputmode="numeric" autocomplete="new-password">' +
+      '<label>ใส่ PIN ใหม่อีกครั้ง</label><input id="p2" type="password" inputmode="numeric" autocomplete="new-password">' +
+      '<p></p><button class="btn" id="ok">ตั้ง PIN ใหม่</button><p></p><button class="btn ghost" id="back">กลับ</button>';
+    var who = '';
+    $$('#who button').forEach(function (b) { b.onclick = function () { who = b.dataset.v; $$('#who button').forEach(function (x) { x.classList.toggle('on', x === b); }); }; });
+    $('#back').onclick = function () { render(); };
+    $('#send').onclick = function () {
+      if (!who) return toast('เลือกว่าจะส่งไปอีเมลของใคร');
+      if (!navigator.onLine) return toast('ต้องต่อเน็ตก่อน');
+      $('#send').disabled = true;
+      api('reset_request', { which: who }).then(function (r) {
+        if (r.ok) $('#sent').textContent = r.sent_to ? 'ส่งรหัสไปที่ ' + r.sent_to + ' แล้ว (หมดอายุใน 10 นาที)' : 'ส่งคำขอแล้ว';
+        else if (r.error === 'too_soon') toast('รออีก ' + r.retry_after_sec + ' วินาทีแล้วค่อยขอใหม่');
+        else if (r.error === 'rate_limited') toast('ขอรหัสบ่อยเกินไป ลองใหม่ภายหลัง');
+        else toast('ส่งไม่สำเร็จ');
+      }).catch(function () { toast('ส่งไม่สำเร็จ'); }).then(function () { $('#send').disabled = false; });
+    };
+    $('#ok').onclick = function () {
+      var code = $('#code').value.trim(), p1 = $('#p1').value, p2 = $('#p2').value;
+      if (!/^\d{6}$/.test(code)) return toast('ใส่รหัส 6 หลักจากอีเมล');
+      if (!/^\d+$/.test(p1) || p1.length < PIN_MIN) return toast('PIN ต้องเป็นตัวเลขอย่างน้อย ' + PIN_MIN + ' หลัก');
+      if (p1 !== p2) return toast('PIN ทั้งสองช่องไม่ตรงกัน');
+      api('reset_verify', { code: code, new_pin: p1 }).then(function (r) {
+        if (r.ok) {
+          S.token = r.token; LS.set('kt_token', r.token);
+          return storeLocalVerifier(p1).then(function () { toast('ตั้ง PIN ใหม่แล้ว'); location.hash = '#home'; afterUnlock(); });
+        }
+        if (r.error === 'wrong_code') toast('รหัสไม่ถูกต้อง เหลืออีก ' + r.attempts_left + ' ครั้ง');
+        else if (r.error === 'code_expired') toast('รหัสหมดอายุหรือใช้ไม่ได้แล้ว ขอรหัสใหม่');
+        else if (r.error === 'weak_pin') toast(r.message);
+        else toast('ไม่สำเร็จ');
+      }).catch(function () { toast('ต้องต่อเน็ตก่อน'); });
+    };
+  }
+
+  // ---- home dashboard
+  function monthOptions() {
+    var first = txs().reduce(function (m, t) { var y = L.ym(t.date); return y < m ? y : m; }, L.ym(today()));
+    var out = [], cur = L.addMonths(L.ym(today()), 1);
+    for (var m = cur; m >= first; m = L.addMonths(m, -1)) out.push(m);
+    return out;
+  }
+
+  function renderHome(app) {
+    var chs = chById(), cats = catById(), ym = S.month;
+    var s = L.monthSummary(txs(), ym, chs), prev = L.monthSummary(txs(), L.addMonths(ym, -1), chs);
+    var diff = prev.total ? (s.total - prev.total) / prev.total * 100 : null;
+    var unfilled = txs().filter(function (t) { return !L.hasSplit(t); }).length;
+    var months = monthOptions(), years = {};
+    months.forEach(function (m) { years[m.slice(0, 4)] = true; });
+    var bars = [], max = 0;
+    for (var k = 5; k >= 0; k--) { var m = L.addMonths(ym, -k), v = L.monthSummary(txs(), m, chs).total; bars.push([m, v]); if (v > max) max = v; }
+    function breakdown(obj, nameOf) {
+      var rows = Object.keys(obj).map(function (k) { return [k, obj[k]]; }).sort(function (a, b) { return b[1] - a[1]; });
+      if (!rows.length) return '<p class="muted small">ยังไม่มีรายการ</p>';
+      return rows.map(function (r) {
+        var pct = s.total ? Math.max(2, r[1] / s.total * 100) : 0;
+        return '<div style="margin:8px 0"><div class="row between"><span>' + esc(nameOf(r[0])) + '</span><span class="num">' + money(r[1]) + '</span></div>' +
+          '<div class="meter"><i style="width:' + pct.toFixed(1) + '%"></i></div></div>';
+      }).join('');
+    }
+    var n = names();
+    app.innerHTML = header('ภาพรวม') +
+      '<div class="row"><select id="mm" class="grow">' + L.MON.map(function (_, i) {
+        var v = ('0' + (i + 1)).slice(-2); return '<option value="' + v + '"' + (ym.slice(5) === v ? ' selected' : '') + '>' + L.thMonth('2000-' + v).split(' ')[0] + '</option>';
+      }).join('') + '</select><select id="yy" class="grow">' + Object.keys(years).sort().reverse().map(function (y) {
+        return '<option value="' + y + '"' + (ym.slice(0, 4) === y ? ' selected' : '') + '>' + (Number(y) + 543) + '</option>';
+      }).join('') + '</select></div>' +
+      (unfilled ? '<a href="#list" id="gofill" class="banner" style="display:block;text-decoration:none">ยังไม่ระบุคนจ่ายหรือสัดส่วน ' + unfilled + ' รายการ แตะเพื่อเติม</a>' : '') +
+      '<div class="card swipe" id="sw"><div class="row between"><span class="muted">' + L.thMonth(ym) + '</span><span class="muted small">ปัดซ้าย-ขวาเพื่อเปลี่ยนเดือน</span></div>' +
+      '<div class="big num">' + money(s.total) + '</div>' +
+      '<div class="muted small">' + s.count + ' รายการ' + (diff === null ? '' : ' · <span class="' + (diff > 0 ? 'up' : 'down') + '">' + (diff > 0 ? '▲' : '▼') + Math.abs(diff).toFixed(1) + '%</span> จากเดือนก่อน') + '</div>' +
+      '<div class="row" style="margin-top:10px;gap:14px"><span class="pill a">' + esc(n.A) + ' จ่าย ' + money(s.paidA) + '</span><span class="pill b">' + esc(n.B) + ' จ่าย ' + money(s.paidB) + '</span>' +
+      (s.unknown ? '<span class="pill warn">ไม่ระบุ ' + money(s.unknown) + '</span>' : '') + '</div>' +
+      '<div class="bars">' + bars.map(function (b) {
+        return '<div class="bar' + (b[0] === ym ? ' cur' : '') + '"><i style="height:' + (max ? Math.max(2, b[1] / max * 100) : 2) + '%"></i>' + L.thMonth(b[0]).split(' ')[0] + '</div>';
+      }).join('') + '</div></div>' +
+      '<div class="card"><h2 style="margin-top:0">ตามหมวดหมู่</h2>' + breakdown(s.byCat, function (id) { return id ? (cats[id] ? cats[id].name : id) : 'ยังไม่ระบุหมวด'; }) + '</div>' +
+      '<div class="card"><h2 style="margin-top:0">ตามช่องทางจ่าย</h2>' + breakdown(s.byCh, function (id) { return chLabel(chs[id]); }) + '</div>' + nav('home');
+    function setMonth(m) { S.month = m; render(); }
+    $('#mm').onchange = $('#yy').onchange = function () { setMonth($('#yy').value + '-' + $('#mm').value); };
+    if ($('#gofill')) $('#gofill').onclick = function () { S.listFilter = 'unfilled'; };
+    var x0 = null, sw = $('#sw');
+    sw.addEventListener('touchstart', function (e) { x0 = e.touches[0].clientX; }, { passive: true });
+    sw.addEventListener('touchend', function (e) {
+      if (x0 === null) return; var dx = e.changedTouches[0].clientX - x0; x0 = null;
+      if (Math.abs(dx) > 50) setMonth(L.addMonths(ym, dx < 0 ? 1 : -1));
+    });
+  }
+
+  // ---- list
+  function renderList(app) {
+    var chs = chById(), cats = catById(), n = names();
+    var rows = txs().filter(function (t) {
+      if (S.listFilter === 'unfilled') return !L.hasSplit(t);
+      return L.ym(t.date) === S.month;
+    });
+    if (S.listQuery) { var q = S.listQuery.toLowerCase(); rows = rows.filter(function (t) { return String(t.description).toLowerCase().indexOf(q) >= 0; }); }
+    rows.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+    var shown = rows.slice(0, 300), lastDay = '';
+    app.innerHTML = header('รายการ') +
+      '<div class="seg"><button data-f="all" class="' + (S.listFilter === 'all' ? 'on' : '') + '">' + L.thMonth(S.month) + '</button>' +
+      '<button data-f="unfilled" class="' + (S.listFilter === 'unfilled' ? 'on' : '') + '">ยังไม่ระบุคนจ่าย/สัดส่วน</button></div>' +
+      (S.listFilter === 'all' ? '<div class="row" style="margin-top:8px"><button class="btn ghost small" id="pm">‹ เดือนก่อน</button><span class="grow"></span><button class="btn ghost small" id="nm">เดือนถัดไป ›</button></div>' : '') +
+      '<input id="q" placeholder="ค้นหารายการ" value="' + esc(S.listQuery) + '" style="margin-top:8px">' +
+      '<p class="muted small">' + rows.length + ' รายการ' + (rows.length > shown.length ? ' (แสดง 300 รายการล่าสุด)' : '') + '</p>' +
+      '<div class="card list">' + (shown.length ? shown.map(function (t) {
+        var day = t.date !== lastDay ? '<div class="daylabel">' + esc(t.date) + '</div>' : ''; lastDay = t.date;
+        var who = t.paid_by ? '<span class="pill ' + t.paid_by.toLowerCase() + '">' + esc(n[t.paid_by] || t.paid_by) + (L.hasSplit(t) ? ' · ' + t.split_a_pct + '/' + (100 - Number(t.split_a_pct)) : '') + '</span>' : '<span class="pill warn">ยังไม่ระบุ</span>';
+        return day + '<div class="item" data-id="' + esc(t.id) + '"><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + '</div>' +
+          '<div class="muted small">' + esc(chLabel(chs[t.channel_id])) + (t.category_id && cats[t.category_id] ? ' · ' + esc(cats[t.category_id].name) : '') + ' · รอบ ' + esc(t.billing_cycle || '-') + '</div>' + who + '</div>' +
+          '<div class="num">' + money(t.amount) + '</div></div>';
+      }).join('') : '<p class="muted">ไม่มีรายการ</p>') + '</div>' + nav('list');
+    $$('.seg button[data-f]').forEach(function (b) { b.onclick = function () { S.listFilter = b.dataset.f; render(); }; });
+    if ($('#pm')) { $('#pm').onclick = function () { S.month = L.addMonths(S.month, -1); render(); }; $('#nm').onclick = function () { S.month = L.addMonths(S.month, 1); render(); }; }
+    $('#q').oninput = function () { S.listQuery = this.value; clearTimeout(renderList._t); renderList._t = setTimeout(function () { render(); var q = $('#q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 300); };
+    $$('.item').forEach(function (el) { el.onclick = function () { location.hash = '#edit/' + el.dataset.id; }; });
+  }
+
+  // ---- add / edit form with calculator amount
+  function renderForm(app, id) {
+    var t = id ? txs().filter(function (x) { return x.id === id; })[0] : null;
+    if (id && !t) { location.hash = '#list'; return; }
+    var pre = S.prefill || {};
+    var v = t ? Object.assign({}, t) : Object.assign({ date: today(), paid_by: S.cfg.me }, pre);
+    var lastCh = LS.get('kt_lastch', {});
+    if (!t && !v.channel_id && v.category_id) v.channel_id = lastCh[v.category_id] || '';
+    var n = names(), cats = (S.data.categories || []).filter(function (c) { return c.active !== false; });
+    var split = v.split_a_pct === undefined || v.split_a_pct === '' || v.split_a_pct === null ? '' : String(v.split_a_pct);
+    app.innerHTML = header(t ? 'แก้ไขรายการ' : 'บันทึกค่าใช้จ่าย', '<a href="#list" class="muted">ยกเลิก</a>') +
+      '<label>จำนวนเงิน (กด + − × ÷ % ได้)</label>' +
+      '<input id="amt" class="amount" inputmode="decimal" autocomplete="off" value="' + esc(v.amount_expr || (t ? v.amount : '')) + '" placeholder="0.00">' +
+      '<div class="calcbar">' + ['+', '−', '×', '÷', '(', ')', '%'].map(function (k) { return '<button type="button" data-c="' + k + '">' + k + '</button>'; }).join('') + '</div>' +
+      '<div class="preview muted" id="pv"></div>' +
+      '<label>รายการ</label><input id="desc" value="' + esc(v.description) + '" placeholder="เช่น ข้าวเย็น, Grab" autocomplete="off">' +
+      '<label>วันที่</label><input id="date" type="date" value="' + esc(v.date) + '">' +
+      '<label>หมวดหมู่</label><select id="cat"><option value="">— ไม่ระบุ —</option>' + cats.map(function (c) {
+        return '<option value="' + esc(c.id) + '"' + (c.id === v.category_id ? ' selected' : '') + '>' + esc(c.name) + '</option>';
+      }).join('') + '</select>' +
+      '<label>ช่องทางจ่าย</label><select id="ch"><option value="">— เลือก —</option>' + activeChannels().map(function (c) {
+        return '<option value="' + esc(c.id) + '"' + (c.id === v.channel_id ? ' selected' : '') + '>' + esc(chLabel(c)) + '</option>';
+      }).join('') + '</select>' +
+      '<label>ใครจ่าย / ใครออกเงิน</label><div class="seg" id="pb"><button type="button" data-v="A" class="' + (v.paid_by === 'A' ? 'on' : '') + '">' + esc(n.A) + '</button>' +
+      '<button type="button" data-v="B" class="' + (v.paid_by === 'B' ? 'on' : '') + '">' + esc(n.B) + '</button></div>' +
+      '<label>ส่วนของ ' + esc(n.A) + ' (%) ส่วนที่เหลือเป็นของ ' + esc(n.B) + '</label>' +
+      '<div class="seg" id="sp"><button type="button" data-v="50">50/50</button><button type="button" data-v="100">' + esc(n.A) + ' ทั้งหมด</button><button type="button" data-v="0">' + esc(n.B) + ' ทั้งหมด</button></div>' +
+      '<input id="split" inputmode="decimal" value="' + esc(split) + '" placeholder="เช่น 50" style="margin-top:6px">' +
+      '<label>หมายเหตุ</label><input id="note" value="' + esc(v.note) + '">' +
+      '<p></p><button class="btn" id="save">บันทึก</button>' +
+      (t ? '<p></p><button class="btn danger" id="del">ลบรายการนี้</button>' : '') + nav('add');
+
+    var paidBy = v.paid_by || '';
+    var amt = $('#amt');
+    function preview() {
+      var s = amt.value.trim(), pv = $('#pv');
+      if (!s) { pv.textContent = ''; pv.className = 'preview muted'; return null; }
+      try { var r = C.evaluate(s); pv.textContent = /[+\-−×÷*/()%]/.test(s.replace(/^-/, '')) ? '= ' + money(r) : ''; pv.className = 'preview muted'; return r; }
+      catch (e) { pv.textContent = e.message; pv.className = 'preview err'; return null; }
+    }
+    amt.oninput = preview; preview();
+    $$('.calcbar button').forEach(function (b) {
+      b.onclick = function () {
+        var s = amt.selectionStart === null ? amt.value.length : amt.selectionStart, e = amt.selectionEnd === null ? s : amt.selectionEnd;
+        amt.value = amt.value.slice(0, s) + b.dataset.c + amt.value.slice(e);
+        amt.focus(); amt.setSelectionRange(s + 1, s + 1); preview();
+      };
+    });
+    $('#cat').onchange = function () { if (!$('#ch').value && lastCh[this.value]) $('#ch').value = lastCh[this.value]; };
+    $$('#pb button').forEach(function (b) { b.onclick = function () { paidBy = b.dataset.v; $$('#pb button').forEach(function (x) { x.classList.toggle('on', x === b); }); }; });
+    $$('#sp button').forEach(function (b) { b.onclick = function () { $('#split').value = b.dataset.v; }; });
+    $('#save').onclick = function () {
+      var amount = preview(), expr = amt.value.trim();
+      if (amount === null) return toast('จำนวนเงินไม่ถูกต้อง');
+      var desc = $('#desc').value.trim(), date = $('#date').value, ch = $('#ch').value, sp = $('#split').value.trim();
+      if (!desc) return toast('ใส่ชื่อรายการ');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast('เลือกวันที่');
+      if (!ch) return toast('เลือกช่องทางจ่าย');
+      if (!paidBy) return toast('เลือกว่าใครจ่าย');
+      if (sp === '' || isNaN(Number(sp)) || Number(sp) < 0 || Number(sp) > 100) return toast('ใส่ส่วนของ ' + n.A + ' เป็น 0 ถึง 100');
+      var data = { date: date, description: desc, amount: amount, amount_expr: /[+\-−×÷*/()%]/.test(expr.replace(/^-/, '')) ? expr : '',
+        category_id: $('#cat').value, channel_id: ch, paid_by: paidBy, split_a_pct: Number(sp), note: $('#note').value.trim() };
+      if ($('#cat').value) { lastCh[$('#cat').value] = ch; LS.set('kt_lastch', lastCh); }
+      enqueue({ op: t ? 'tx_update' : 'tx_add', id: t ? t.id : newId('tx_'), data: data });
+      if (S.afterSave) { S.afterSave(); S.afterSave = null; }
+      S.prefill = null;
+      toast(t ? 'แก้ไขแล้ว' : 'บันทึกแล้ว');
+      S.month = L.ym(date);
+      location.hash = t ? '#list' : '#home';
+    };
+    if ($('#del')) $('#del').onclick = function () {
+      if (!confirm('ลบ "' + t.description + '" ' + money(t.amount) + ' บาท?')) return;
+      enqueue({ op: 'tx_delete', id: t.id, data: {} });
+      toast('ลบแล้ว'); location.hash = '#list';
+    };
+    if (!t) setTimeout(function () { amt.focus(); }, 50);
+  }
+
+  // ---- what we must pay this month (card bills + debts)
+  function renderDue(app) {
+    var n = names(), label = L.labelOfYm(S.dueYm), settlements = S.data.settlements || [];
+    var cards = activeChannels().filter(function (c) { return c.settle_rule === 'card_split'; });
+    var bills = cards.map(function (c) { return { ch: c, bill: L.cardBill(txs(), c, label, settlements) }; }).filter(function (x) { return x.bill.count; });
+    var byAcc = {};
+    bills.forEach(function (x) {
+      var k = (x.ch.pay_to_bank || '') + ' ' + (x.ch.pay_to_account || '');
+      byAcc[k] = byAcc[k] || { a: 0, b: 0, unknown: 0 };
+      byAcc[k].a += x.bill.leftA; byAcc[k].b += x.bill.leftB; byAcc[k].unknown += x.bill.unknown;
+    });
+    var debts = (S.data.debts || []).filter(function (d) { return d.status !== 'closed' && Number(d.monthly_payment) > 0; });
+    app.innerHTML = header('ต้องจ่าย') +
+      '<div class="row"><button class="btn ghost small" id="pm">‹</button><div class="grow" style="text-align:center"><b>บิลรอบ ' + L.thMonth(S.dueYm) + '</b><div class="muted small">' + label + '</div></div><button class="btn ghost small" id="nm">›</button></div>' +
+      (Object.keys(byAcc).length ? '<div class="card"><h2 style="margin-top:0">สรุปยอดโอนเข้าบัญชีจ่ายบัตร</h2>' + Object.keys(byAcc).map(function (k) {
+        var x = byAcc[k];
+        return '<div style="margin:8px 0"><b>' + esc(k) + '</b><div class="row between"><span>' + esc(n.A) + ' โอนอีก</span><span class="num">' + money(x.a) + '</span></div>' +
+          '<div class="row between"><span>' + esc(n.B) + ' โอนอีก</span><span class="num">' + money(x.b) + '</span></div>' +
+          (x.unknown ? '<div class="row between warn"><span class="pill warn">ยังไม่ระบุสัดส่วน</span><span class="num">' + money(x.unknown) + '</span></div>' : '') + '</div>';
+      }).join('') + '</div>' : '<p class="muted">ไม่มีบิลบัตรในรอบนี้</p>') +
+      bills.map(function (x) {
+        var b = x.bill;
+        return '<div class="card"><div class="row between"><b>' + esc(chLabel(x.ch)) + '</b><span class="num">' + money(b.total) + '</span></div>' +
+          '<div class="muted small">ครบกำหนด ' + b.due + ' · ' + b.count + ' รายการ · โอนเข้า ' + esc(x.ch.pay_to_bank) + ' ' + esc(x.ch.pay_to_account) + '</div>' +
+          '<div class="row between" style="margin-top:8px"><span>' + esc(n.A) + ': ' + money(b.a) + (b.paidA ? ' (โอนแล้ว ' + money(b.paidA) + ')' : '') + '</span>' +
+          (b.leftA > 0 ? '<button class="btn small" data-pay="A" data-ref="' + esc(b.ref) + '" data-amt="' + b.leftA + '">' + esc(n.A) + ' โอนแล้ว</button>' : (b.a > 0 ? '<span class="pill a">ครบ</span>' : '')) + '</div>' +
+          '<div class="row between" style="margin-top:6px"><span>' + esc(n.B) + ': ' + money(b.b) + (b.paidB ? ' (โอนแล้ว ' + money(b.paidB) + ')' : '') + '</span>' +
+          (b.leftB > 0 ? '<button class="btn small" data-pay="B" data-ref="' + esc(b.ref) + '" data-amt="' + b.leftB + '">' + esc(n.B) + ' โอนแล้ว</button>' : (b.b > 0 ? '<span class="pill b">ครบ</span>' : '')) + '</div>' +
+          (b.unknown ? '<div class="banner">ยังไม่ระบุสัดส่วน ' + money(b.unknown) + ' บาท ไปเติมที่หน้ารายการ</div>' : '') + '</div>';
+      }).join('') +
+      (debts.length ? '<h2>หนี้ผ่อนรายเดือน</h2>' + debts.map(function (d) {
+        return '<div class="card row between"><span>' + esc(d.name) + '</span><span class="num">' + money(d.monthly_payment) + '</span></div>';
+      }).join('') : '') + nav('due');
+    $('#pm').onclick = function () { S.dueYm = L.addMonths(S.dueYm, -1); render(); };
+    $('#nm').onclick = function () { S.dueYm = L.addMonths(S.dueYm, 1); render(); };
+    $$('[data-pay]').forEach(function (b) {
+      b.onclick = function () {
+        var who = b.dataset.pay, amt = Number(b.dataset.amt);
+        if (!confirm(names()[who] + ' โอน ' + money(amt) + ' บาท เข้าบัญชีจ่ายบัตรแล้ว?')) return;
+        enqueue({ op: 'settle_add', id: newId('st_'), data: { date: today(), from: who, to: 'card', amount: amt, kind: 'card_payment', cycle_or_ref: b.dataset.ref, note: '' } });
+        toast('บันทึกการโอนแล้ว');
+      };
+    });
+  }
+
+  // ---- who owes whom (non-card channels)
+  function renderSettle(app) {
+    var n = names(), o = L.owe(txs(), chById(), S.data.settlements || []);
+    var debtor = o.aOwesB > 0 ? 'A' : 'B', creditor = debtor === 'A' ? 'B' : 'A', amt = Math.abs(o.aOwesB);
+    var hist = (S.data.settlements || []).filter(function (s) { return s.kind === 'repay'; }).slice(-20).reverse();
+    app.innerHTML = header('ใครค้างใคร') +
+      '<div class="card"><p class="muted small" style="margin-top:0">นับเฉพาะช่องทางที่ไม่ใช่บัตรเครดิต เช่น PromptPay (บัตรเครดิตดูที่หน้า "ต้องจ่าย")</p>' +
+      (amt < 0.01 ? '<div class="big">ไม่มีใครค้างใคร</div>' :
+        '<div class="muted">' + esc(n[debtor]) + ' ต้องโอนให้ ' + esc(n[creditor]) + '</div><div class="big num">' + money(amt) + '</div>' +
+        '<p></p><button class="btn" id="repay">บันทึกว่าโอนคืนแล้ว</button>') +
+      (o.skipped ? '<div class="banner">มี ' + o.skipped + ' รายการที่ยังไม่ระบุคนจ่ายหรือสัดส่วน จึงยังไม่นับ</div>' : '') + '</div>' +
+      (hist.length ? '<h2>ประวัติการโอนคืน</h2><div class="card list">' + hist.map(function (s) {
+        return '<div class="item"><div class="grow">' + esc(n[s.from] || s.from) + ' → ' + esc(n[s.to] || s.to) + '<div class="muted small">' + esc(s.date) + '</div></div><div class="num">' + money(s.amount) + '</div></div>';
+      }).join('') + '</div>' : '') + nav('settle');
+    if ($('#repay')) $('#repay').onclick = function () {
+      var v = prompt('จำนวนที่ ' + n[debtor] + ' โอนให้ ' + n[creditor], amt.toFixed(2));
+      if (v === null) return;
+      var x; try { x = C.evaluate(v); } catch (e) { return toast(e.message); }
+      enqueue({ op: 'settle_add', id: newId('st_'), data: { date: today(), from: debtor, to: creditor, amount: x, kind: 'repay', cycle_or_ref: '', note: '' } });
+      toast('บันทึกการโอนคืนแล้ว');
+    };
+  }
+
+  // ---- settings
+  function renderSettings(app) {
+    var n = names(), rec = (S.data.recurring || []).filter(function (r) { return r.active !== false && r.active !== 'FALSE'; }), chs = chById();
+    app.innerHTML = header('ตั้งค่า', '<a href="#home" class="muted">เสร็จ</a>') +
+      '<div class="card"><div class="row between"><span>เครื่องนี้เป็นของ</span><b>' + esc(n[S.cfg.me]) + ' (' + S.cfg.me + ')</b></div>' +
+      '<div class="row between"><span>รอส่งเข้า Sheet</span><b>' + S.queue.length + '</b></div>' +
+      '<p></p><button class="btn ghost" id="sync">ซิงก์ตอนนี้</button></div>' +
+      '<h2>รายการประจำ</h2><div class="card list">' + (rec.length ? rec.map(function (r) {
+        return '<div class="item"><div class="grow">' + esc(r.description) + '<div class="muted small">ทุกวันที่ ' + esc(r.day_of_month) + ' · ' + esc(chLabel(chs[r.channel_id])) + ' · ครั้งถัดไป ' + esc(r.next_date) + '</div></div>' +
+          '<div><div class="num">' + money(r.amount) + '</div><button class="btn ghost small" data-stop="' + esc(r.id) + '">หยุด</button></div></div>';
+      }).join('') : '<p class="muted">ยังไม่มี</p>') + '</div>' +
+      '<details class="card"><summary>เพิ่มรายการประจำ</summary>' +
+      '<label>รายการ</label><input id="r_desc"><label>จำนวนเงิน</label><input id="r_amt" inputmode="decimal">' +
+      '<label>ทุกวันที่ (1-31)</label><input id="r_day" inputmode="numeric">' +
+      '<label>ช่องทาง</label><select id="r_ch">' + activeChannels().map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(chLabel(c)) + '</option>'; }).join('') + '</select>' +
+      '<label>ใครจ่าย</label><select id="r_pb"><option value="A">' + esc(n.A) + '</option><option value="B">' + esc(n.B) + '</option></select>' +
+      '<label>ส่วนของ ' + esc(n.A) + ' (%)</label><input id="r_sp" inputmode="decimal" placeholder="เช่น 50">' +
+      '<p></p><button class="btn" id="r_add">เพิ่ม</button></details>' +
+      '<details class="card"><summary>เปลี่ยน PIN</summary><label>PIN เดิม</label><input id="o_pin" type="password" inputmode="numeric">' +
+      '<label>PIN ใหม่ (' + PIN_MIN + ' หลักขึ้นไป)</label><input id="n_pin" type="password" inputmode="numeric"><label>ใส่ PIN ใหม่อีกครั้ง</label><input id="n_pin2" type="password" inputmode="numeric">' +
+      '<p></p><button class="btn" id="chpin">เปลี่ยน PIN</button></details>' +
+      '<div class="card"><button class="btn ghost" id="lock">ล็อกตอนนี้</button><p></p><button class="btn ghost" id="reset">ล้างข้อมูลในเครื่องนี้</button>' +
+      '<p class="muted small">ลิงก์ API: ' + esc(S.cfg.apiUrl.slice(0, 48)) + '…</p></div>' + nav('');
+    $('#sync').onclick = function () { sync(false).then(function () { toast('ซิงก์แล้ว'); }); };
+    $('#lock').onclick = function () { S.unlocked = false; location.hash = '#home'; render(); };
+    $('#reset').onclick = function () {
+      if (S.queue.length && !confirm('ยังมี ' + S.queue.length + ' รายการที่ยังไม่ส่งเข้า Sheet จะหายไป ยืนยันไหม?')) return;
+      if (!confirm('ล้างข้อมูลและการตั้งค่าในเครื่องนี้?')) return;
+      ['kt_cfg', 'kt_token', 'kt_data', 'kt_queue', 'kt_pinv', 'kt_lastch', 'kt_lfail', 'kt_llock'].forEach(LS.del);
+      location.hash = ''; location.reload();
+    };
+    $$('[data-stop]').forEach(function (b) { b.onclick = function () { if (confirm('หยุดรายการประจำนี้?')) { enqueue({ op: 'rec_stop', id: b.dataset.stop, data: {} }); render(); } }; });
+    $('#r_add').onclick = function () {
+      var amt; try { amt = C.evaluate($('#r_amt').value); } catch (e) { return toast(e.message); }
+      var day = Number($('#r_day').value), sp = $('#r_sp').value.trim(), desc = $('#r_desc').value.trim();
+      if (!desc) return toast('ใส่ชื่อรายการ');
+      if (!(day >= 1 && day <= 31)) return toast('วันที่ต้องเป็น 1 ถึง 31');
+      if (sp === '' || isNaN(Number(sp)) || Number(sp) < 0 || Number(sp) > 100) return toast('ใส่ส่วนของ ' + n.A + ' เป็น 0 ถึง 100');
+      var t = today(), y = Number(t.slice(0, 4)), m0 = Number(t.slice(5, 7)) - 1;
+      var thisMonth = y + '-' + t.slice(5, 7) + '-' + ('0' + Math.min(day, new Date(y, m0 + 1, 0).getDate())).slice(-2);
+      var next = thisMonth >= t ? thisMonth : L.nextMonthly(thisMonth, day);
+      enqueue({ op: 'rec_add', id: newId('rc_'), data: { description: desc, amount: amt, channel_id: $('#r_ch').value, paid_by: $('#r_pb').value,
+        split_a_pct: Number(sp), day_of_month: day, next_date: next, remind_days_before: 3 } });
+      toast('เพิ่มรายการประจำแล้ว'); render();
+    };
+    $('#chpin').onclick = function () {
+      var o = $('#o_pin').value, p1 = $('#n_pin').value, p2 = $('#n_pin2').value;
+      if (!/^\d+$/.test(p1) || p1.length < PIN_MIN) return toast('PIN ต้องเป็นตัวเลขอย่างน้อย ' + PIN_MIN + ' หลัก');
+      if (p1 !== p2) return toast('PIN ใหม่สองช่องไม่ตรงกัน');
+      if (!navigator.onLine) return toast('ต้องต่อเน็ตก่อน');
+      api('change_pin', { old_pin: o, new_pin: p1 }).then(function (r) {
+        if (r.ok) { S.token = r.token; LS.set('kt_token', r.token); storeLocalVerifier(p1); toast('เปลี่ยน PIN แล้ว เครื่องอื่นต้องเข้าใหม่'); render(); }
+        else toast(r.error === 'wrong_pin' ? 'PIN เดิมไม่ถูกต้อง' : (r.message || 'ไม่สำเร็จ'));
+      }).catch(function () { toast('ไม่สำเร็จ'); });
+    };
+  }
+
+  // ---- recurring popup: 3 choices
+  var recShown = {};
+  function checkRecurring() {
+    if (!S.unlocked || !S.data || $('.modal')) return;
+    var due = L.dueRecurring(S.data.recurring, today()).filter(function (r) { return !recShown[r.id + r.next_date]; });
+    if (!due.length) return;
+    var r = due[0], n = names(), chs = chById();
+    recShown[r.id + r.next_date] = true;
+    var next = L.nextMonthly(String(r.next_date), r.day_of_month);
+    var canAuto = (r.paid_by === 'A' || r.paid_by === 'B') && r.split_a_pct !== '' && r.split_a_pct !== undefined;
+    var el = document.createElement('div');
+    el.className = 'modal';
+    el.innerHTML = '<div class="sheet"><h2 style="margin-top:0">ถึงรอบรายการประจำ</h2><p><b>' + esc(r.description) + '</b> ' + money(r.amount) + ' บาท<br>' +
+      '<span class="muted small">วันที่ ' + esc(r.next_date) + ' · ' + esc(chLabel(chs[r.channel_id])) + (canAuto ? ' · ' + esc(n[r.paid_by]) + ' จ่าย · ' + r.split_a_pct + '/' + (100 - Number(r.split_a_pct)) : '') + '</span></p>' +
+      (canAuto ? '<button class="btn" data-a="auto">ให้ระบบบันทึกให้</button><p></p>' : '') +
+      '<button class="btn ghost" data-a="manual">ฉันกรอกเอง</button><p></p><button class="btn ghost" data-a="skip">ข้ามรอบนี้</button></div>';
+    document.body.appendChild(el);
+    function close() { el.remove(); setTimeout(checkRecurring, 300); }
+    function advance() { enqueue({ op: 'rec_set_next', id: r.id, data: { next_date: next } }); }
+    $$('[data-a]', el).forEach(function (b) {
+      b.onclick = function () {
+        var a = b.dataset.a;
+        if (a === 'auto') {
+          enqueue({ op: 'tx_add', id: newId('tx_'), data: { date: String(r.next_date), description: r.description, amount: Number(r.amount), amount_expr: '',
+            category_id: r.category_id || '', channel_id: r.channel_id, paid_by: r.paid_by, split_a_pct: Number(r.split_a_pct), note: 'รายการประจำ' } });
+          advance(); toast('บันทึกแล้ว');
+        } else if (a === 'manual') {
+          S.prefill = { date: String(r.next_date), description: r.description, amount_expr: String(r.amount), category_id: r.category_id || '',
+            channel_id: r.channel_id, paid_by: r.paid_by || S.cfg.me, split_a_pct: r.split_a_pct };
+          S.afterSave = advance;
+          el.remove(); location.hash = '#add'; return;
+        } else advance();
+        close();
+      };
+    });
+  }
+
+  // ------------------------------------------------------------ boot
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+  render();
+})();

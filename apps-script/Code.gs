@@ -1,0 +1,470 @@
+/**
+ * kidtang — Google Apps Script API (container-bound to the `shared_expense` spreadsheet).
+ *
+ * SECRETS NEVER LIVE IN THIS FILE OR IN THE REPO. The PIN hash, salt, session tokens and reset codes
+ * are kept only in Script Properties (Project Settings > Script properties).
+ */
+
+var TZ = 'Asia/Bangkok';
+var SESSION_HOURS = 12;
+var MAX_FAILS = 5;
+var LOCK_MIN = 5;
+var PIN_MIN_LEN = 6;
+var RESET_CODE_MIN = 10;
+var RESET_MAX_ATTEMPTS = 5;
+var RESET_GAP_SEC = 60;
+var RESET_PER_HOUR = 3;
+var RESET_PER_DAY = 5;
+
+var TX_FIELDS = ['date', 'description', 'amount', 'category_id', 'channel_id', 'paid_by', 'split_a_pct',
+  'billing_cycle', 'bucket_id', 'note', 'receipt_url', 'amount_expr'];
+
+// ---------------------------------------------------------------- web app entry
+
+function doGet() {
+  return json_({ ok: true, app: 'kidtang' });
+}
+
+function doPost(e) {
+  var req;
+  try { req = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: 'bad_request' }); }
+  try {
+    switch (req.action) {
+      case 'login': return json_(login_(req));
+      case 'reset_request': return json_(resetRequest_(req));
+      case 'reset_verify': return json_(resetVerify_(req));
+    }
+    if (!validToken_(req.token)) return json_({ ok: false, error: 'unauthorized' });
+    switch (req.action) {
+      case 'bootstrap': return json_(bootstrap_());
+      case 'batch': return json_(batch_(req.ops || []));
+      case 'change_pin': return json_(changePin_(req));
+      default: return json_({ ok: false, error: 'unknown_action' });
+    }
+  } catch (err) {
+    console.error(err && err.stack || err);
+    return json_({ ok: false, error: 'server_error' });
+  }
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ---------------------------------------------------------------- PIN / session
+
+function props_() { return PropertiesService.getScriptProperties(); }
+
+function hash_(secret, salt) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + ':' + secret, Utilities.Charset.UTF_8);
+  return Utilities.base64Encode(bytes);
+}
+
+function safeEq_(a, b) {
+  if (a.length !== b.length) return false;
+  var r = 0;
+  for (var i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+function randomDigits_(n) {
+  var out = '';
+  while (out.length < n) {
+    var b = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid() + Date.now());
+    for (var i = 0; i < b.length && out.length < n; i++) {
+      var v = b[i] & 0xff;
+      if (v < 250) out += String(v % 10); // reject 250..255 to avoid modulo bias
+    }
+  }
+  return out;
+}
+
+function pinProblem_(pin) {
+  pin = String(pin || '');
+  if (!/^\d+$/.test(pin) || pin.length < PIN_MIN_LEN) return 'PIN ต้องเป็นตัวเลขอย่างน้อย ' + PIN_MIN_LEN + ' หลัก';
+  if (/^(\d)\1+$/.test(pin)) return 'PIN เป็นเลขซ้ำกันทั้งหมดไม่ได้';
+  var asc = '01234567890123456789', desc = '98765432109876543210';
+  if (asc.indexOf(pin) >= 0 || desc.indexOf(pin) >= 0) return 'PIN เป็นเลขเรียงกันไม่ได้';
+  return '';
+}
+
+/** Run ONCE from the editor. Reads INITIAL_PIN from Script Properties, stores its hash, deletes the plain value. */
+function initPin() {
+  var p = props_();
+  var pin = p.getProperty('INITIAL_PIN');
+  if (!pin) throw new Error('ตั้งค่า Script property ชื่อ INITIAL_PIN ก่อน');
+  var prob = pinProblem_(pin);
+  if (prob) throw new Error(prob);
+  var salt = Utilities.getUuid();
+  p.setProperty('PIN_SALT', salt);
+  p.setProperty('PIN_HASH', hash_(pin, salt));
+  p.deleteProperty('INITIAL_PIN');
+  p.deleteProperty('FAILS');
+  p.deleteProperty('LOCK_UNTIL');
+  console.log('PIN ถูกตั้งแล้ว และลบ INITIAL_PIN ออกจาก Script properties แล้ว');
+}
+
+function login_(req) {
+  var p = props_(), now = Date.now();
+  var lockUntil = Number(p.getProperty('LOCK_UNTIL') || 0);
+  if (lockUntil > now) return { ok: false, error: 'locked', retry_after_sec: Math.ceil((lockUntil - now) / 1000) };
+  var salt = p.getProperty('PIN_SALT'), stored = p.getProperty('PIN_HASH');
+  if (!salt || !stored) return { ok: false, error: 'pin_not_set' };
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    if (safeEq_(hash_(String(req.pin || ''), salt), stored)) {
+      p.deleteProperty('FAILS');
+      return { ok: true, token: newToken_() };
+    }
+    var fails = Number(p.getProperty('FAILS') || 0) + 1;
+    if (fails >= MAX_FAILS) {
+      p.setProperty('LOCK_UNTIL', String(now + LOCK_MIN * 60000));
+      p.deleteProperty('FAILS');
+      return { ok: false, error: 'locked', retry_after_sec: LOCK_MIN * 60 };
+    }
+    p.setProperty('FAILS', String(fails));
+    return { ok: false, error: 'wrong_pin', attempts_left: MAX_FAILS - fails };
+  } finally { lock.releaseLock(); }
+}
+
+function newToken_() {
+  var p = props_(), now = Date.now(), all = p.getProperties();
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf('tok_') === 0 && Number(all[k]) < now) p.deleteProperty(k);
+  });
+  var t = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  p.setProperty('tok_' + t, String(now + SESSION_HOURS * 3600000));
+  return t;
+}
+
+function validToken_(t) {
+  if (!t || typeof t !== 'string' || t.length < 32) return false;
+  var exp = Number(props_().getProperty('tok_' + t) || 0);
+  return exp > Date.now();
+}
+
+function revokeAllTokens_() {
+  var p = props_(), all = p.getProperties();
+  Object.keys(all).forEach(function (k) { if (k.indexOf('tok_') === 0) p.deleteProperty(k); });
+}
+
+function changePin_(req) {
+  var p = props_();
+  var prob = pinProblem_(req.new_pin);
+  if (prob) return { ok: false, error: 'weak_pin', message: prob };
+  if (!safeEq_(hash_(String(req.old_pin || ''), p.getProperty('PIN_SALT')), p.getProperty('PIN_HASH')))
+    return { ok: false, error: 'wrong_pin' };
+  setPin_(req.new_pin);
+  return { ok: true, token: newToken_() };
+}
+
+function setPin_(pin) {
+  var p = props_(), salt = Utilities.getUuid();
+  p.setProperty('PIN_SALT', salt);
+  p.setProperty('PIN_HASH', hash_(pin, salt));
+  p.deleteProperty('FAILS');
+  p.deleteProperty('LOCK_UNTIL');
+  revokeAllTokens_();
+}
+
+// ---------------------------------------------------------------- forgot PIN (email one-time code)
+
+function notifyEmails_() {
+  var s = settings_();
+  return String(s.notify_emails || '').split(',').map(function (x) { return x.trim(); }).filter(String);
+}
+
+function mask_(email) {
+  var parts = email.split('@');
+  return parts[0].slice(0, 2) + '***@' + parts[1];
+}
+
+function resetRequest_(req) {
+  var p = props_(), now = Date.now();
+  var emails = notifyEmails_();
+  var idx = req.which === 'B' ? 1 : 0;
+  var log = JSON.parse(p.getProperty('RESET_LOG') || '[]').filter(function (t) { return now - t < 86400000; });
+  var last = log.length ? log[log.length - 1] : 0;
+  var inHour = log.filter(function (t) { return now - t < 3600000; }).length;
+  if (now - last < RESET_GAP_SEC * 1000) return { ok: false, error: 'too_soon', retry_after_sec: Math.ceil((RESET_GAP_SEC * 1000 - (now - last)) / 1000) };
+  if (inHour >= RESET_PER_HOUR || log.length >= RESET_PER_DAY) return { ok: false, error: 'rate_limited' };
+  log.push(now);
+  p.setProperty('RESET_LOG', JSON.stringify(log));
+  if (emails[idx]) {
+    var code = randomDigits_(6), salt = Utilities.getUuid();
+    p.setProperty('RESET', JSON.stringify({ hash: hash_(code, salt), salt: salt, exp: now + RESET_CODE_MIN * 60000, attempts: 0 }));
+    MailApp.sendEmail({
+      to: emails[idx],
+      subject: 'kidtang: รหัสยืนยันสำหรับรีเซ็ต PIN',
+      body: 'รหัสยืนยันของคุณคือ ' + code + '\nใช้ได้ครั้งเดียว หมดอายุใน ' + RESET_CODE_MIN +
+        ' นาที\nถ้าคุณไม่ได้เป็นคนขอ ให้ไม่ต้องทำอะไร และแจ้งอีกคนที่ใช้แอปร่วมกัน'
+    });
+  }
+  // same answer whether or not the address exists, so the app never reveals more than the masked hint
+  return { ok: true, sent_to: emails[idx] ? mask_(emails[idx]) : null };
+}
+
+function resetVerify_(req) {
+  var p = props_(), now = Date.now();
+  var st = JSON.parse(p.getProperty('RESET') || 'null');
+  if (!st || st.exp < now) return { ok: false, error: 'code_expired' };
+  if (st.attempts >= RESET_MAX_ATTEMPTS) { p.deleteProperty('RESET'); return { ok: false, error: 'code_expired' }; }
+  var prob = pinProblem_(req.new_pin);
+  if (prob) return { ok: false, error: 'weak_pin', message: prob };
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    st.attempts++;
+    if (!safeEq_(hash_(String(req.code || ''), st.salt), st.hash)) {
+      if (st.attempts >= RESET_MAX_ATTEMPTS) p.deleteProperty('RESET'); else p.setProperty('RESET', JSON.stringify(st));
+      return { ok: false, error: 'wrong_code', attempts_left: Math.max(0, RESET_MAX_ATTEMPTS - st.attempts) };
+    }
+    if (safeEq_(hash_(String(req.new_pin), p.getProperty('PIN_SALT')), p.getProperty('PIN_HASH')))
+      return { ok: false, error: 'weak_pin', message: 'PIN ใหม่ต้องไม่ซ้ำกับ PIN เดิม' };
+    p.deleteProperty('RESET');
+    setPin_(req.new_pin);
+  } finally { lock.releaseLock(); }
+  notifyEmails_().forEach(function (to) {
+    MailApp.sendEmail({ to: to, subject: 'kidtang: PIN ถูกรีเซ็ตแล้ว',
+      body: 'PIN ของแอป kidtang ถูกรีเซ็ตเมื่อ ' + Utilities.formatDate(new Date(), TZ, 'd MMM yyyy HH:mm') +
+        '\nทุกเครื่องถูกออกจากระบบแล้ว ถ้าไม่ใช่คุณหรืออีกคน ให้เปลี่ยนรหัสผ่านอีเมลทันที' });
+  });
+  return { ok: true, token: newToken_() };
+}
+
+// ---------------------------------------------------------------- sheet helpers
+
+function ss_() {
+  var a = SpreadsheetApp.getActiveSpreadsheet();
+  if (a) return a;
+  return SpreadsheetApp.openById(props_().getProperty('SHEET_ID'));
+}
+
+function table_(name) {
+  var sh = ss_().getSheetByName(name);
+  var v = sh.getDataRange().getValues();
+  var head = v.shift();
+  return v.filter(function (r) { return r[0] !== ''; }).map(function (r) {
+    var o = {};
+    head.forEach(function (h, i) { o[h] = cell_(r[i]); });
+    return o;
+  });
+}
+
+function cell_(x) {
+  if (x instanceof Date) return Utilities.formatDate(x, TZ, 'yyyy-MM-dd');
+  return x;
+}
+
+function settings_() {
+  var o = {};
+  table_('Settings').forEach(function (r) { o[r.key] = r.value; });
+  return o;
+}
+
+function appendRow_(name, obj) {
+  var sh = ss_().getSheetByName(name);
+  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  sh.appendRow(head.map(function (h) { return obj[h] === undefined ? '' : obj[h]; }));
+}
+
+function findRow_(name, id) {
+  var sh = ss_().getSheetByName(name);
+  var last = sh.getLastRow();
+  if (last < 2) return -1;
+  var ids = sh.getRange(2, 1, last - 1, 1).getValues();
+  for (var i = 0; i < ids.length; i++) if (String(ids[i][0]) === String(id)) return i + 2;
+  return -1;
+}
+
+function updateRow_(name, id, obj) {
+  var row = findRow_(name, id);
+  if (row < 0) return false;
+  var sh = ss_().getSheetByName(name);
+  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  head.forEach(function (h, i) {
+    if (obj[h] !== undefined) sh.getRange(row, i + 1).setValue(obj[h]);
+  });
+  return true;
+}
+
+function toDate_(iso) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
+  if (!m) throw new Error('bad_date');
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
+}
+
+var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** billing_cycle = payment month label. Spend on/after the cycle start day belongs to next month's bill. */
+function billingCycle_(iso, channel) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  var y = Number(m[1]), mo = Number(m[2]) - 1, d = Number(m[3]);
+  var start = channel && Number(channel.cycle_start_day);
+  if (start && d >= start) { mo++; if (mo > 11) { mo = 0; y++; } }
+  return MON[mo] + '-' + String(y).slice(2);
+}
+
+// ---------------------------------------------------------------- data
+
+function bootstrap_() {
+  var tx = table_('Transactions').filter(function (r) { return !r.deleted_at; });
+  return {
+    ok: true,
+    server_time: new Date().toISOString(),
+    settings: settings_(),
+    channels: table_('Channels'),
+    categories: table_('Categories'),
+    transactions: tx,
+    settlements: table_('Settlements'),
+    recurring: table_('Recurring'),
+    debts: table_('Debts'),
+    installments: table_('Installments')
+  };
+}
+
+function batch_(ops) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  var results = [];
+  try {
+    var channels = table_('Channels');
+    ops.forEach(function (op) {
+      try { results.push({ id: op.id, ok: true, dup: !!applyOp_(op, channels) }); }
+      catch (err) { results.push({ id: op.id, ok: false, error: String(err.message || err) }); }
+    });
+  } finally { lock.releaseLock(); }
+  return { ok: true, results: results };
+}
+
+function now_() { return Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd'T'HH:mm:ss"); }
+
+/** Returns true when the op was already applied (idempotent by client id). */
+function applyOp_(op, channels) {
+  var d = op.data || {};
+  switch (op.op) {
+    case 'tx_add': {
+      if (findRow_('Transactions', op.id) > 0) return true;
+      var amount = Number(d.amount);
+      if (!(amount > 0 || amount < 0) || !isFinite(amount)) throw new Error('bad_amount');
+      var ch = channels.filter(function (c) { return c.id === d.channel_id; })[0];
+      if (!ch) throw new Error('bad_channel');
+      var row = { id: op.id, created_by: op.by || '', created_at: now_(), updated_at: now_() };
+      TX_FIELDS.forEach(function (f) { if (d[f] !== undefined) row[f] = d[f]; });
+      row.amount = amount;
+      row.date = toDate_(d.date);
+      row.billing_cycle = billingCycle_(d.date, ch.kind === 'credit_card' || ch.kind === 'cash_card' ? ch : null);
+      appendRow_('Transactions', row);
+      return false;
+    }
+    case 'tx_update': {
+      var upd = { updated_at: now_() };
+      TX_FIELDS.forEach(function (f) { if (d[f] !== undefined) upd[f] = d[f]; });
+      if (upd.date) {
+        var chn = channels.filter(function (c) { return c.id === (d.channel_id || ''); })[0];
+        upd.billing_cycle = billingCycle_(upd.date, chn && (chn.kind === 'credit_card' || chn.kind === 'cash_card') ? chn : null);
+        upd.date = toDate_(upd.date);
+      }
+      if (!updateRow_('Transactions', op.id, upd)) throw new Error('not_found');
+      return false;
+    }
+    case 'tx_delete':
+      if (!updateRow_('Transactions', op.id, { deleted_at: now_() })) throw new Error('not_found');
+      return false;
+    case 'settle_add': {
+      if (findRow_('Settlements', op.id) > 0) return true;
+      appendRow_('Settlements', { id: op.id, date: toDate_(d.date), from: d.from, to: d.to, amount: Number(d.amount),
+        kind: d.kind, cycle_or_ref: d.cycle_or_ref || '', note: d.note || '', created_at: now_() });
+      return false;
+    }
+    case 'rec_add': {
+      if (findRow_('Recurring', op.id) > 0) return true;
+      appendRow_('Recurring', { id: op.id, description: d.description, amount: Number(d.amount), category_id: d.category_id || '',
+        channel_id: d.channel_id, paid_by: d.paid_by || '', split_a_pct: d.split_a_pct === undefined ? '' : d.split_a_pct,
+        bucket_id: d.bucket_id || '', day_of_month: Number(d.day_of_month), next_date: toDate_(d.next_date),
+        remind_days_before: Number(d.remind_days_before || 3), active: true });
+      return false;
+    }
+    case 'rec_set_next':
+      if (!updateRow_('Recurring', op.id, { next_date: toDate_(d.next_date) })) throw new Error('not_found');
+      return false;
+    case 'rec_stop':
+      if (!updateRow_('Recurring', op.id, { active: false })) throw new Error('not_found');
+      return false;
+    default: throw new Error('unknown_op');
+  }
+}
+
+// ---------------------------------------------------------------- reminders (daily trigger), backup (weekly trigger)
+
+function lastDayOf_(y, mo) { return new Date(y, mo + 1, 0).getDate(); }
+
+function parseCycle_(label) { // 'Nov-25' -> {y:2025, mo:10}
+  var p = label.split('-');
+  return { y: 2000 + Number(p[1]), mo: MON.indexOf(p[0]) };
+}
+
+function dueDate_(ch, label) {
+  var c = parseCycle_(label), day = Number(ch.due_day) || 31;
+  return new Date(c.y, c.mo, Math.min(day, lastDayOf_(c.y, c.mo)), 12, 0, 0); // 31 -> last day when the month is shorter
+}
+
+function dailyJob() {
+  var s = settings_(), days = Number(s.remind_days_before || 3);
+  var today = new Date(); today.setHours(12, 0, 0, 0);
+  var target = new Date(today.getTime() + days * 86400000);
+  var emails = notifyEmails_();
+  var reminders = table_('Reminders');
+  var done = {};
+  reminders.forEach(function (r) { done[r.source + '|' + r.source_id + '|' + cell_(r.for_date)] = true; });
+  var tx = table_('Transactions').filter(function (r) { return !r.deleted_at; });
+  var cal = calendar_(s.calendar_name || 'คิดตัง', emails);
+
+  table_('Channels').filter(function (c) { return c.settle_rule === 'card_split' && c.active !== false; }).forEach(function (ch) {
+    [0, 1].forEach(function (k) {
+      var y = target.getFullYear(), mo = target.getMonth() + k;
+      var label = MON[((mo % 12) + 12) % 12] + '-' + String(y + Math.floor(mo / 12)).slice(2);
+      var due = dueDate_(ch, label);
+      if (Utilities.formatDate(due, TZ, 'yyyy-MM-dd') !== Utilities.formatDate(target, TZ, 'yyyy-MM-dd')) return;
+      var total = tx.filter(function (t) { return t.channel_id === ch.id && t.billing_cycle === label; })
+        .reduce(function (a, t) { return a + Number(t.amount); }, 0);
+      if (total <= 0) return;
+      var key = 'card|' + ch.id + '|' + label + '|' + Utilities.formatDate(due, TZ, 'yyyy-MM-dd');
+      if (done[key]) return;
+      var title = 'จ่ายบัตร ' + ch.name + ' (' + ch.last4 + ') ' + total.toLocaleString('en-US', { minimumFractionDigits: 2 }) + ' บาท';
+      var ev = cal.createAllDayEvent(title, due, { description: 'โอนเข้าบัญชี ' + ch.pay_to_bank + ' ' + ch.pay_to_account });
+      ev.addPopupReminder(24 * 60);
+      emails.forEach(function (to) { MailApp.sendEmail(to, 'kidtang: ใกล้ครบกำหนด ' + title, 'ครบกำหนด ' + Utilities.formatDate(due, TZ, 'd MMM yyyy')); });
+      appendRow_('Reminders', { id: 'rm_' + Utilities.getUuid().slice(0, 8), source: 'card', source_id: ch.id + '|' + label,
+        for_date: due, channel: 'email+calendar', calendar_event_id: ev.getId(), sent_at: now_(), status: 'sent' });
+    });
+  });
+}
+
+function calendar_(name, emails) {
+  var found = CalendarApp.getCalendarsByName(name);
+  if (found.length) return found[0];
+  // Sharing the new calendar with B is a one-time manual step in Google Calendar settings (see README).
+  return CalendarApp.createCalendar(name, { timeZone: TZ });
+}
+
+/** Weekly: copy the spreadsheet into the `backup` folder (BACKUP_FOLDER_ID property), keep the newest 12. */
+function weeklyBackup() {
+  var id = props_().getProperty('BACKUP_FOLDER_ID');
+  if (!id) throw new Error('ตั้ง Script property BACKUP_FOLDER_ID ก่อน');
+  var folder = DriveApp.getFolderById(id);
+  var file = DriveApp.getFileById(ss_().getId());
+  file.makeCopy('shared_expense_backup_' + Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'), folder);
+  var files = [], it = folder.getFiles();
+  while (it.hasNext()) { var f = it.next(); if (f.getName().indexOf('shared_expense_backup_') === 0) files.push(f); }
+  files.sort(function (a, b) { return b.getDateCreated() - a.getDateCreated(); });
+  files.slice(12).forEach(function (f) { f.setTrashed(true); });
+}
+
+/** Run once from the editor to create the daily (08:00) and weekly (Sunday 03:00) triggers. */
+function installTriggers() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('dailyJob').timeBased().atHour(8).everyDays(1).inTimezone(TZ).create();
+  ScriptApp.newTrigger('weeklyBackup').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(3).inTimezone(TZ).create();
+}

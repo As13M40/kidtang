@@ -1,0 +1,50 @@
+const assert = require('assert');
+const L = require('../logic.js');
+
+const uob = { id: 'ch_uob_one', kind: 'credit_card', cycle_start_day: 5, due_day: 31, settle_rule: 'card_split' };
+const ktc = { id: 'ch_ktc', kind: 'credit_card', cycle_start_day: 17, due_day: 31, settle_rule: 'card_split' };
+const pp = { id: 'ch_promptpay', kind: 'promptpay', settle_rule: 'owe' };
+const chById = { ch_uob_one: uob, ch_ktc: ktc, ch_promptpay: pp };
+
+// billing cycle matches the old sheet's "รอบจ่าย"
+assert.strictEqual(L.billingCycle('2025-10-08', uob), 'Nov-25');
+assert.strictEqual(L.billingCycle('2025-11-04', uob), 'Nov-25');
+assert.strictEqual(L.billingCycle('2025-11-05', uob), 'Dec-25');
+assert.strictEqual(L.billingCycle('2025-10-21', ktc), 'Nov-25');
+assert.strictEqual(L.billingCycle('2025-12-20', ktc), 'Jan-26');
+assert.strictEqual(L.billingCycle('2025-12-20', pp), 'Dec-25');
+
+// due day 31 -> last day of shorter months
+assert.strictEqual(L.dueDate(uob, 'Nov-26'), '2026-11-30');
+assert.strictEqual(L.dueDate(uob, 'Feb-28'), '2028-02-29');
+assert.strictEqual(L.dueDate(uob, 'Feb-27'), '2027-02-28');
+assert.strictEqual(L.dueDate(uob, 'Dec-26'), '2026-12-31');
+
+// who owes whom (non-card only)
+const txs = [
+  { date: '2026-11-01', amount: 100, channel_id: 'ch_promptpay', paid_by: 'A', split_a_pct: 50 }, // B owes A 50
+  { date: '2026-11-02', amount: 300, channel_id: 'ch_promptpay', paid_by: 'B', split_a_pct: 100 }, // A owes B 300
+  { date: '2026-11-03', amount: 999, channel_id: 'ch_uob_one', paid_by: 'A', split_a_pct: 50, billing_cycle: 'Dec-26' }, // card: ignored
+  { date: '2026-11-04', amount: 80, channel_id: 'ch_promptpay', paid_by: '', split_a_pct: '' }, // not filled: skipped
+];
+let o = L.owe(txs, chById, []);
+assert.deepStrictEqual(o, { aOwesB: 250, skipped: 1 });
+o = L.owe(txs, chById, [{ kind: 'repay', from: 'A', to: 'B', amount: 200 }]);
+assert.strictEqual(o.aOwesB, 50);
+
+// card bill shares
+const bill = L.cardBill(txs.concat([{ amount: 1, channel_id: 'ch_uob_one', billing_cycle: 'Dec-26', split_a_pct: '' }]), uob, 'Dec-26',
+  [{ kind: 'card_payment', cycle_or_ref: 'ch_uob_one|Dec-26', from: 'A', amount: 100 }]);
+assert.strictEqual(bill.total, 1000); assert.strictEqual(bill.a, 499.5); assert.strictEqual(bill.b, 499.5);
+assert.strictEqual(bill.unknown, 1); assert.strictEqual(bill.leftA, 399.5); assert.strictEqual(bill.due, '2026-12-31');
+
+// month summary and helpers
+const s = L.monthSummary(txs, '2026-11', chById);
+assert.strictEqual(s.total, 1479); assert.strictEqual(s.count, 4); assert.strictEqual(s.unknown, 80);
+assert.strictEqual(L.addMonths('2026-11', 2), '2027-01');
+assert.strictEqual(L.addMonths('2026-01', -1), '2025-12');
+assert.strictEqual(L.labelOfYm('2026-11'), 'Nov-26');
+assert.strictEqual(L.nextMonthly('2026-01-31', 31), '2026-02-28');
+assert.strictEqual(L.nextMonthly('2026-12-05', 5), '2027-01-05');
+assert.strictEqual(L.dueRecurring([{ next_date: '2026-11-27', active: true }, { next_date: '2026-12-01', active: true }], '2026-11-27').length, 1);
+console.log('logic tests passed');
