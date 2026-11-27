@@ -33,7 +33,9 @@
     return y + '-' + pad(m0 + 1) + '-' + pad(day);
   }
 
-  function hasSplit(t) { return (t.paid_by === 'A' || t.paid_by === 'B') && t.split_a_pct !== '' && t.split_a_pct !== null && t.split_a_pct !== undefined && !isNaN(Number(t.split_a_pct)); }
+  /** The payer carries the whole amount: A -> 100% A, B -> 0% A. null when no payer yet. */
+  function shareA(t) { return t.paid_by === 'A' ? 100 : t.paid_by === 'B' ? 0 : null; }
+  function hasPayer(t) { return shareA(t) !== null; }
 
   /** Dashboard numbers for one calendar month (by spend date, like Summary_Monthly). */
   function monthSummary(txs, ymStr, chById) {
@@ -58,8 +60,8 @@
     txs.forEach(function (t) {
       var ch = chById[t.channel_id];
       if (!ch || ch.settle_rule === 'card_split') return;
-      if (!hasSplit(t)) { skipped++; return; }
-      var amt = Number(t.amount), aShare = amt * Number(t.split_a_pct) / 100, bShare = amt - aShare;
+      if (!hasPayer(t)) { skipped++; return; }
+      var amt = Number(t.amount), aShare = amt * shareA(t) / 100, bShare = amt - aShare;
       if (t.paid_by === 'B') aOwesB += aShare; else aOwesB -= bShare;
     });
     (settlements || []).forEach(function (s) {
@@ -78,8 +80,9 @@
     rows.forEach(function (t) {
       var amt = Number(t.amount) || 0;
       total += amt;
-      if (t.split_a_pct === '' || t.split_a_pct === null || t.split_a_pct === undefined || isNaN(Number(t.split_a_pct))) { unknown += amt; return; }
-      a += amt * Number(t.split_a_pct) / 100; b += amt * (100 - Number(t.split_a_pct)) / 100;
+      var pa = shareA(t);
+      if (pa === null) { unknown += amt; return; }
+      a += amt * pa / 100; b += amt * (100 - pa) / 100;
     });
     var ref = ch.id + '|' + label, paidA = 0, paidB = 0;
     (settlements || []).forEach(function (s) {
@@ -103,7 +106,7 @@
   }
 
   var api = { MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, thMonth: thMonth, isCard: isCard,
-    billingCycle: billingCycle, dueDate: dueDate, hasSplit: hasSplit, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
+    billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
     dueRecurring: dueRecurring, nextMonthly: nextMonthly };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KTLogic = api;
 })(typeof window !== 'undefined' ? window : this);

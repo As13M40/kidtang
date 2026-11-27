@@ -20,7 +20,7 @@ assert.strictEqual(L.dueDate(uob, 'Feb-28'), '2028-02-29');
 assert.strictEqual(L.dueDate(uob, 'Feb-27'), '2027-02-28');
 assert.strictEqual(L.dueDate(uob, 'Dec-26'), '2026-12-31');
 
-// who owes whom (non-card only)
+// who owes whom (non-card only): the payer carries the whole amount, so only repayments move it
 const txs = [
   { date: '2026-11-01', amount: 100, channel_id: 'ch_promptpay', paid_by: 'A', split_a_pct: 50 }, // B owes A 50
   { date: '2026-11-02', amount: 300, channel_id: 'ch_promptpay', paid_by: 'B', split_a_pct: 100 }, // A owes B 300
@@ -28,15 +28,20 @@ const txs = [
   { date: '2026-11-04', amount: 80, channel_id: 'ch_promptpay', paid_by: '', split_a_pct: '' }, // not filled: skipped
 ];
 let o = L.owe(txs, chById, []);
-assert.deepStrictEqual(o, { aOwesB: 250, skipped: 1 });
+assert.deepStrictEqual(o, { aOwesB: 0, skipped: 1 });
 o = L.owe(txs, chById, [{ kind: 'repay', from: 'A', to: 'B', amount: 200 }]);
-assert.strictEqual(o.aOwesB, 50);
+assert.strictEqual(o.aOwesB, -200);
 
 // card bill shares
 const bill = L.cardBill(txs.concat([{ amount: 1, channel_id: 'ch_uob_one', billing_cycle: 'Dec-26', split_a_pct: '' }]), uob, 'Dec-26',
   [{ kind: 'card_payment', cycle_or_ref: 'ch_uob_one|Dec-26', from: 'A', amount: 100 }]);
-assert.strictEqual(bill.total, 1000); assert.strictEqual(bill.a, 499.5); assert.strictEqual(bill.b, 499.5);
-assert.strictEqual(bill.unknown, 1); assert.strictEqual(bill.leftA, 399.5); assert.strictEqual(bill.due, '2026-12-31');
+assert.strictEqual(bill.total, 1000); assert.strictEqual(bill.a, 999); assert.strictEqual(bill.b, 0);
+assert.strictEqual(bill.unknown, 1); assert.strictEqual(bill.leftA, 899); assert.strictEqual(bill.leftB, 0); assert.strictEqual(bill.due, '2026-12-31');
+
+// card bill follows the payer even if an old split value is stored
+const b2 = L.cardBill([{ amount: 200, channel_id: 'ch_ktc', billing_cycle: 'Jan-27', paid_by: 'B', split_a_pct: 50 }], ktc, 'Jan-27', []);
+assert.strictEqual(b2.b, 200); assert.strictEqual(b2.a, 0);
+assert.strictEqual(L.hasPayer({ paid_by: 'A' }), true); assert.strictEqual(L.hasPayer({ paid_by: '' }), false);
 
 // month summary and helpers
 const s = L.monthSummary(txs, '2026-11', chById);
