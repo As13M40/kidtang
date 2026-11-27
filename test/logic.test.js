@@ -101,3 +101,26 @@ assert.strictEqual(L.nextCut(pp, '2026-12-17'), null);
   assert.deepStrictEqual([u.used, u.left, u.members.length], [150, 850, 2]);
 }
 console.log('debt and card tests passed');
+// moving an item to another billing cycle
+assert.strictEqual(L.shiftCycle('Dec-26', 1), 'Jan-27');
+assert.strictEqual(L.shiftCycle('Jan-27', -1), 'Dec-26');
+assert.strictEqual(L.ymOfCycle('Mar-27'), '2027-03');
+assert.ok(L.isCycle('Nov-26') && !L.isCycle('') && !L.isCycle('2026-11'));
+// PromptPay: both directions, netted the same way as owe()
+{
+  const chs = { pp: { id: 'pp', kind: 'promptpay', settle_rule: 'owe' }, c: { id: 'c', kind: 'credit_card', settle_rule: 'card_split' } };
+  const txs = [
+    { id: 1, channel_id: 'pp', amount: 1000, paid_by: 'A', split_a_pct: 0 },     // B owes A 1000
+    { id: 2, channel_id: 'pp', amount: 300, paid_by: 'A', split_a_pct: 50 },     // B owes A 150
+    { id: 3, channel_id: 'pp', amount: 400, paid_by: 'B', split_a_pct: 100 },    // A owes B 400
+    { id: 4, channel_id: 'pp', amount: 80, paid_by: 'B', split_a_pct: 0 },       // nothing back
+    { id: 5, channel_id: 'c', amount: 999, paid_by: 'A', split_a_pct: 100 },     // card: ignored
+    { id: 6, channel_id: 'pp', amount: 50 }];                                     // no payer yet
+  const st = [{ kind: 'repay', from: 'B', to: 'A', amount: 200 }, { kind: 'repay', from: 'A', to: 'B', amount: 100 }, { kind: 'card_payment', from: 'A', to: 'card', amount: 5 }];
+  const d = L.oweDetail(txs, chs, st);
+  assert.deepStrictEqual([d.bOwesA, d.aOwesB, d.sentBA, d.sentAB, d.skipped], [1150, 400, 200, 100, 1]);
+  assert.deepStrictEqual([d.itemsBOwesA.length, d.itemsAOwesB.length, d.repays.length], [2, 1, 2]);
+  assert.strictEqual(d.net, L.owe(txs, chs, st).aOwesB);
+  assert.strictEqual(d.net, -650); // B owes A 1150-200 = 950, A owes B 400-100 = 300 -> B sends A 650
+}
+console.log('cycle move and both-direction tests passed');

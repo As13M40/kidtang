@@ -91,6 +91,42 @@
     return { aOwesB: r2(aOwesB), skipped: skipped };
   }
 
+  /**
+   * Both directions behind owe(): what each person owes the other from non-card items, and what was already sent back.
+   * net > 0 = A owes B (same sign as owe().aOwesB).
+   */
+  function oweDetail(txs, chById, settlements) {
+    var r = { bOwesA: 0, aOwesB: 0, itemsBOwesA: [], itemsAOwesB: [], sentBA: 0, sentAB: 0, repays: [], skipped: 0 };
+    txs.forEach(function (t) {
+      var ch = chById[t.channel_id];
+      if (!ch || ch.settle_rule === 'card_split') return;
+      if (!hasPayer(t)) { r.skipped++; return; }
+      var back = repayOf(t);
+      if (!back) return;
+      if (t.paid_by === 'A') { r.bOwesA += back; r.itemsBOwesA.push({ t: t, back: back }); }
+      else { r.aOwesB += back; r.itemsAOwesB.push({ t: t, back: back }); }
+    });
+    (settlements || []).forEach(function (s) {
+      if (s.kind !== 'repay') return;
+      var amt = Number(s.amount) || 0;
+      if (s.from === 'B' && s.to === 'A') r.sentBA += amt; else if (s.from === 'A' && s.to === 'B') r.sentAB += amt; else return;
+      r.repays.push(s);
+    });
+    ['bOwesA', 'aOwesB', 'sentBA', 'sentAB'].forEach(function (k) { r[k] = r2(r[k]); });
+    r.net = r2(r.aOwesB - r.bOwesA - r.sentAB + r.sentBA);
+    return r;
+  }
+
+  var CYCLE_RE = /^[A-Z][a-z]{2}-\d{2}$/;
+  function isCycle(label) { return CYCLE_RE.test(String(label || '')); }
+  /** 'Dec-26' shifted by k months, e.g. shiftCycle('Dec-26', 1) = 'Jan-27'. */
+  function shiftCycle(label, k) {
+    var p = String(label).split('-'), m0 = MON.indexOf(p[0]);
+    return labelOfYm(addMonths((2000 + Number(p[1])) + '-' + pad(m0 + 1), k));
+  }
+  /** ym '2026-12' of a cycle label 'Dec-26'. */
+  function ymOfCycle(label) { var p = String(label).split('-'); return (2000 + Number(p[1])) + '-' + pad(MON.indexOf(p[0]) + 1); }
+
   /** Each person's share of one card bill, minus what they already recorded as paid. */
   function cardBill(txs, ch, label, settlements) {
     var rows = txs.filter(function (t) { return t.channel_id === ch.id && t.billing_cycle === label; });
@@ -163,7 +199,7 @@
     var used = 0;
     (txs || []).forEach(function (t) {
       var c = byId[t.channel_id];
-      if (!c || !/^[A-Z][a-z]{2}-\d{2}$/.test(String(t.billing_cycle || ''))) return;
+      if (!c || !isCycle(t.billing_cycle)) return;
       if (dueDate(c, t.billing_cycle) >= todayIso) used += Number(t.amount) || 0;
     });
     var limit = Number(ch.credit_limit) || 0;
@@ -172,6 +208,6 @@
 
   var api = { MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, thMonth: thMonth, isCard: isCard,
     billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, splitA: splitA, repayOf: repayOf, splitFromRepay: splitFromRepay, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
-    dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
+    oweDetail: oweDetail, isCycle: isCycle, shiftCycle: shiftCycle, ymOfCycle: ymOfCycle, dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KTLogic = api;
 })(typeof window !== 'undefined' ? window : this);

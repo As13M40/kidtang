@@ -227,3 +227,22 @@ nav.tabs a b svg { display: block; margin: 0 auto; width: 24px; height: 24px; }
 .chk.on { background: var(--brand); border-color: var(--brand); }
 .x { border: 0; background: transparent; color: var(--muted); font-size: 20px; cursor: pointer; padding: 0 4px; }
 .seg button { font-size: 14px; }
+/* undo toast, list type chips, bill items that can move to another cycle */
+.toast { display: flex; align-items: center; gap: 14px; }
+.toast[hidden] { display: none; }
+.toast-act { background: none; border: 0; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; padding: 4px 2px; cursor: pointer; white-space: nowrap; }
+.chips { display: flex; gap: 6px; margin-top: 8px; overflow-x: auto; scrollbar-width: none; }
+.chips button { flex: 1 0 auto; padding: 6px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 14px; }
+.chips button span { opacity: .6; font-size: 12px; }
+.chips button.on { background: var(--brand); color: var(--on-brand); border-color: var(--brand); }
+.mnav { margin-top: 8px; align-items: center; }
+details.billitems { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+details > summary { cursor: pointer; color: var(--brand-ink); font-size: 14px; padding: 4px 0; }
+.item.mv { cursor: default; align-items: flex-start; }
+.mvr { text-align: right; }
+.mvb { display: flex; gap: 4px; margin-top: 4px; }
+.mvb button, .undo { border: 1px solid var(--line); background: var(--card); color: var(--brand-ink); border-radius: 8px; padding: 4px 8px; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.undo { color: var(--bad); }
+.paid { margin-top: 8px; padding: 6px 10px; border-radius: 10px; background: var(--line); }
+.paid .row { margin: 4px 0; align-items: center; gap: 8px; }
+.list .item.static { cursor: default; align-items: center; }

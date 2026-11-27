@@ -373,6 +373,8 @@ function toDate_(iso) {
 
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+function isCycle_(s) { return /^[A-Z][a-z]{2}-\d{2}$/.test(String(s || '')) && MON.indexOf(String(s).slice(0, 3)) >= 0; }
+
 /** billing_cycle = payment month label. Spend on/after the cycle start day belongs to next month's bill. */
 function billingCycle_(iso, channel) {
   var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
@@ -393,7 +395,7 @@ function bootstrap_() {
     channels: table_('Channels'),
     categories: table_('Categories'),
     transactions: tx,
-    settlements: table_('Settlements'),
+    settlements: table_('Settlements').filter(function (r) { return !r.deleted_at; }),
     recurring: table_('Recurring'),
     debts: table_('Debts').filter(function (r) { return r.status !== 'deleted'; }),
     installments: table_('Installments').filter(function (r) { return !r.deleted_at; }),
@@ -467,6 +469,7 @@ function batch_(ops) {
   var results = [];
   try {
     var channels = table_('Channels');
+    if (ops.some(function (op) { return op.op === 'settle_delete'; })) ensureCols_('Settlements', ['deleted_at']);
     if (ops.some(function (op) { return /^(ch|debt|inst)_/.test(op.op); })) {
       ensureCols_('Channels', ['color']);
       ensureCols_('Debts', DEBT_HEAD);
@@ -496,8 +499,12 @@ function applyOp_(op, channels) {
       TX_FIELDS.forEach(function (f) { if (d[f] !== undefined) row[f] = d[f]; });
       row.amount = amount;
       row.date = toDate_(d.date);
-      row.billing_cycle = billingCycle_(d.date, ch.kind === 'credit_card' || ch.kind === 'cash_card' ? ch : null);
+      // an explicit cycle (moved because the real statement cut differed) wins over the computed one
+      row.billing_cycle = isCycle_(d.billing_cycle) ? d.billing_cycle : billingCycle_(d.date, ch.kind === 'credit_card' || ch.kind === 'cash_card' ? ch : null);
+      var label = row.billing_cycle;
+      row.billing_cycle = "'" + label; // keep 'Dec-26' as text (Sheets would turn it into a date)
       appendRow_('Transactions', row);
+      row.billing_cycle = label;
       history_(op.by, 'add', 'tx', op.id, txSummary_(row), null);
       return false;
     }
@@ -506,19 +513,23 @@ function applyOp_(op, channels) {
       if (!before) throw new Error('not_found');
       var upd = { updated_at: now_() };
       TX_FIELDS.forEach(function (f) { if (d[f] !== undefined) upd[f] = d[f]; });
+      var bcSet = isCycle_(d.billing_cycle);
       if (upd.date) {
-        var chn = channels.filter(function (c) { return c.id === (d.channel_id || ''); })[0];
-        upd.billing_cycle = billingCycle_(upd.date, chn && (chn.kind === 'credit_card' || chn.kind === 'cash_card') ? chn : null);
+        var chn = channels.filter(function (c) { return c.id === (d.channel_id || before.channel_id || ''); })[0];
+        if (!bcSet) upd.billing_cycle = billingCycle_(upd.date, chn && (chn.kind === 'credit_card' || chn.kind === 'cash_card') ? chn : null);
         upd.date = toDate_(upd.date);
-      }
+      } else if (!bcSet) delete upd.billing_cycle;
       var after = Object.assign({}, before, d);
       var diff = {};
       TX_FIELDS.forEach(function (f) {
         if (f === 'billing_cycle' || f === 'amount_expr' || f === 'split_a_pct' || d[f] === undefined) return;
         if (!sameVal_(before[f], d[f])) diff[f] = [before[f], d[f]];
       });
+      var bcBefore = String(before.billing_cycle || '').replace(/^'/, '');
+      if (upd.billing_cycle !== undefined && bcBefore !== upd.billing_cycle) diff.billing_cycle = [bcBefore, upd.billing_cycle];
       var rb = repayOf_(before), ra = repayOf_(after);
       if (!sameVal_(rb, ra)) diff.repay = [rb, ra];
+      if (upd.billing_cycle !== undefined) upd.billing_cycle = "'" + upd.billing_cycle;
       if (!updateRow_('Transactions', op.id, upd)) throw new Error('not_found');
       if (Object.keys(diff).length) history_(op.by, 'edit', 'tx', op.id, txSummary_(after), diff);
       return false;
@@ -537,6 +548,15 @@ function applyOp_(op, channels) {
         kind: d.kind, cycle_or_ref: d.cycle_or_ref || '', note: d.note || '', created_at: now_() });
       history_(op.by, 'add', 'settle', op.id, (d.kind === 'repay' ? 'โอนคืน ' : 'จ่ายบัตร ' + (d.cycle_or_ref || '') + ' ')
         + Number(d.amount).toFixed(2), { from: [null, d.from], to: [null, d.to] });
+      return false;
+    }
+    case 'settle_delete': {
+      var st = rowObj_('Settlements', op.id);
+      if (!st) throw new Error('not_found');
+      if (st.deleted_at) return true;
+      updateRow_('Settlements', op.id, { deleted_at: now_() });
+      history_(op.by, 'delete', 'settle', op.id, (st.kind === 'repay' ? 'โอนคืน ' : 'จ่ายบัตร ' + (st.cycle_or_ref || '') + ' ')
+        + Number(st.amount).toFixed(2), { from: [null, st.from], to: [null, st.to] });
       return false;
     }
     case 'rec_add': {

@@ -37,6 +37,9 @@
     month: L.ym(L.isoOf(new Date())),
     dueYm: L.ym(L.isoOf(new Date())),
     listFilter: 'all',
+    listType: 'all',
+    openBills: {},
+    undone: {},
     listQuery: '',
     syncing: false,
     afterSave: null,
@@ -54,10 +57,20 @@
     var r = (window.crypto && crypto.randomUUID) ? crypto.randomUUID().replace(/-/g, '').slice(0, 10) : Math.random().toString(36).slice(2, 12);
     return prefix + Date.now().toString(36) + r;
   }
-  function toast(msg, ms) {
+  function toast(msg, ms, act) {
     var t = $('#toast'); t.textContent = msg; t.hidden = false;
-    clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, ms || 2600);
+    if (act) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'toast-act'; b.textContent = act.label || 'เลิกทำ';
+      b.onclick = function () { t.hidden = true; clearTimeout(toast._t); act.fn(); };
+      t.appendChild(b);
+    }
+    clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, ms || (act ? 7000 : 2600));
   }
+  /** Cycle auto-computed from the spend date; a different stored cycle means someone moved the item. */
+  function autoCycle(t) { return L.billingCycle(t.date, chById()[t.channel_id]); }
+  function isMoved(t) { return isCardCh(chById()[t.channel_id]) && L.isCycle(t.billing_cycle) && t.billing_cycle !== autoCycle(t); }
+  function cycleName(label) { return label + ' (บิล ' + L.thMonth(L.ymOfCycle(label)) + ')'; }
   function names() {
     var s = (S.data && S.data.settings) || {};
     return { A: s.user_a_name || 'A', B: s.user_b_name || 'B' };
@@ -140,13 +153,16 @@
       case 'tx_add':
         if (find(S.data.transactions, op.id) >= 0) return;
         S.data.transactions.push(Object.assign({ id: op.id, created_by: op.by }, d,
-          { billing_cycle: L.billingCycle(d.date, ch[d.channel_id]), _pending: true }));
+          { billing_cycle: L.isCycle(d.billing_cycle) ? d.billing_cycle : L.billingCycle(d.date, ch[d.channel_id]), _pending: true }));
         break;
       case 'tx_update': {
         var i = find(S.data.transactions, op.id);
         if (i < 0) return;
+        var bc0 = S.data.transactions[i].billing_cycle;
         var t = Object.assign(S.data.transactions[i], d, { _pending: true });
-        t.billing_cycle = L.billingCycle(t.date, ch[t.channel_id]);
+        if (L.isCycle(d.billing_cycle)) t.billing_cycle = d.billing_cycle;
+        else if (d.date) t.billing_cycle = L.billingCycle(t.date, ch[t.channel_id]);
+        else t.billing_cycle = bc0;
         break;
       }
       case 'tx_delete': {
@@ -157,6 +173,11 @@
       case 'settle_add':
         if (find(S.data.settlements, op.id) < 0) S.data.settlements.push(Object.assign({ id: op.id }, d));
         break;
+      case 'settle_delete': {
+        var si = find(S.data.settlements || [], op.id);
+        if (si >= 0) S.data.settlements.splice(si, 1);
+        break;
+      }
       case 'rec_add':
         if (find(S.data.recurring, op.id) < 0) S.data.recurring.push(Object.assign({ id: op.id, active: true }, d));
         break;
@@ -492,7 +513,16 @@
       }).join('') + '</div></div>' +
       '<div class="card"><h2 style="margin-top:0">ตามหมวดหมู่</h2>' + catPie(s.byCat, s.total, function (id) { return id ? (cats[id] ? cats[id].name : id) : 'ยังไม่ระบุหมวด'; }) + '</div>' +
       '<div class="card"><h2 style="margin-top:0">ตามช่องทางจ่าย</h2>' + breakdown(s.byCh, function (id) { return chLabel(chs[id]); }) + '</div></div>' + nav('home');
-    var mv = $('#mview'), calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    function setMonth(m) { S.swipeIn = m > ym ? 1 : m < ym ? -1 : 0; S.month = m; render(); }
+    $('#mm').onchange = $('#yy').onchange = function () { setMonth($('#yy').value + '-' + $('#mm').value); };
+    if ($('#gofill')) $('#gofill').onclick = function () { S.listFilter = 'unfilled'; };
+    bindPie(s.total);
+    monthSwipe($('#mview'), ym, setMonth);
+  }
+
+  /** Month view that follows the finger; past the threshold it slides out and the next month slides in. */
+  function monthSwipe(mv, ym, setMonth) {
+    var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     // new month slides in from the side the finger moved away from
     if (S.swipeIn && !calm) {
       mv.style.transition = 'none';
@@ -502,10 +532,6 @@
       mv.style.transform = ''; mv.style.opacity = '';
     }
     S.swipeIn = 0;
-    function setMonth(m) { S.swipeIn = m > ym ? 1 : m < ym ? -1 : 0; S.month = m; render(); }
-    $('#mm').onchange = $('#yy').onchange = function () { setMonth($('#yy').value + '-' + $('#mm').value); };
-    if ($('#gofill')) $('#gofill').onclick = function () { S.listFilter = 'unfilled'; };
-    bindPie(s.total);
     // drag follows the finger; past the threshold it slides out and the next month slides in
     var x0 = null, y0 = 0, t0 = 0, dx = 0, lock = null, busy = false;
     mv.addEventListener('touchstart', function (e) {
@@ -543,30 +569,50 @@
   }
 
   // ---- list
+  // ---- list
+  var LIST_TYPES = [['all', 'ทั้งหมด'], ['card', 'บัตรเครดิต'], ['pp', 'PromptPay'], ['other', 'อื่นๆ']];
+  function txType(t, chs) {
+    var c = chs[t.channel_id];
+    if (isCardCh(c)) return 'card';
+    return c && c.kind === 'promptpay' ? 'pp' : 'other';
+  }
   function renderList(app) {
-    var chs = chById(), cats = catById(), n = names();
-    var rows = txs().filter(function (t) {
-      if (S.listFilter === 'unfilled') return !L.hasPayer(t);
-      return L.ym(t.date) === S.month;
-    });
-    if (S.listQuery) { var q = S.listQuery.toLowerCase(); rows = rows.filter(function (t) { return String(t.description).toLowerCase().indexOf(q) >= 0; }); }
+    var chs = chById(), cats = catById(), n = names(), ym = S.month, byMonth = S.listFilter !== 'unfilled';
+    var base = txs().filter(function (t) { return byMonth ? L.ym(t.date) === ym : !L.hasPayer(t); });
+    if (S.listQuery) { var q = S.listQuery.toLowerCase(); base = base.filter(function (t) { return String(t.description).toLowerCase().indexOf(q) >= 0; }); }
+    var cnt = { all: base.length, card: 0, pp: 0, other: 0 };
+    base.forEach(function (t) { cnt[txType(t, chs)]++; });
+    var type = S.listType || 'all';
+    var rows = type === 'all' ? base : base.filter(function (t) { return txType(t, chs) === type; });
     rows.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+    var total = rows.reduce(function (x, t) { return x + (Number(t.amount) || 0); }, 0);
     var shown = rows.slice(0, 300), lastDay = '';
+    var hasOther = activeChannels().some(function (c) { return !isCardCh(c) && c.kind !== 'promptpay'; }) || cnt.other > 0;
     app.innerHTML = header('รายการ', '<span class="row" style="gap:14px"><a href="#history" class="muted">↺ ประวัติ</a><a href="#settings" class="muted" aria-label="ตั้งค่า">⚙︎ ตั้งค่า</a></span>') +
-      '<div class="seg"><button data-f="all" class="' + (S.listFilter === 'all' ? 'on' : '') + '">' + L.thMonth(S.month) + '</button>' +
-      '<button data-f="unfilled" class="' + (S.listFilter === 'unfilled' ? 'on' : '') + '">ยังไม่ระบุคนจ่ายเงิน</button></div>' +
-      (S.listFilter === 'all' ? '<div class="row" style="margin-top:8px"><button class="btn ghost small" id="pm">‹ เดือนก่อน</button><span class="grow"></span><button class="btn ghost small" id="nm">เดือนถัดไป ›</button></div>' : '') +
+      '<div class="seg"><button data-f="all" class="' + (byMonth ? 'on' : '') + '">ตามเดือน</button>' +
+      '<button data-f="unfilled" class="' + (!byMonth ? 'on' : '') + '">ยังไม่ระบุคนจ่ายเงิน</button></div>' +
+      (byMonth ? '<div class="row mnav"><button class="btn ghost small" id="pm" aria-label="เดือนก่อน">‹</button><b class="grow" style="text-align:center">' + L.thMonth(ym) + '</b><button class="btn ghost small" id="nm" aria-label="เดือนถัดไป">›</button></div>' : '') +
+      '<div class="chips">' + LIST_TYPES.filter(function (x) { return x[0] !== 'other' || hasOther; }).map(function (x) {
+        return '<button type="button" data-type="' + x[0] + '" class="' + (type === x[0] ? 'on' : '') + '">' + x[1] + ' <span>' + cnt[x[0]] + '</span></button>';
+      }).join('') + '</div>' +
       '<input id="q" placeholder="ค้นหารายการ" value="' + esc(S.listQuery) + '" style="margin-top:8px">' +
-      '<p class="muted small">' + rows.length + ' รายการ' + (rows.length > shown.length ? ' (แสดง 300 รายการล่าสุด)' : '') + '</p>' +
+      '<div id="mview" class="swipe"><p class="muted small">' + rows.length + ' รายการ · รวม ' + money(total) + ' บาท' + (rows.length > shown.length ? ' (แสดง 300 รายการล่าสุด)' : '') +
+      (byMonth ? ' · ปัดซ้าย-ขวาเพื่อเปลี่ยนเดือน' : '') + '</p>' +
       '<div class="card list">' + (shown.length ? shown.map(function (t) {
         var day = t.date !== lastDay ? '<div class="daylabel">' + esc(t.date) + '</div>' : ''; lastDay = t.date;
         var who = t.paid_by ? '<span class="pill ' + t.paid_by.toLowerCase() + '">' + esc(n[t.paid_by] || t.paid_by) + (isCardCh(chs[t.channel_id]) ? ' รูดบัตร' : ' จ่าย' + (L.repayOf(t) > 0 ? ' · ' + esc(n[t.paid_by === 'A' ? 'B' : 'A']) + ' คืน ' + money(L.repayOf(t)) : '')) + '</span>' : '<span class="pill warn">ยังไม่ระบุ</span>';
         return day + '<div class="item" data-id="' + esc(t.id) + '"><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + '</div>' +
-          '<div class="muted small">' + esc(chLabel(chs[t.channel_id])) + (t.category_id && cats[t.category_id] ? ' · ' + esc(cats[t.category_id].name) : '') + ' · รอบ ' + esc(t.billing_cycle || '-') + '</div>' + who + '</div>' +
+          '<div class="muted small">' + esc(chLabel(chs[t.channel_id])) + (t.category_id && cats[t.category_id] ? ' · ' + esc(cats[t.category_id].name) : '') + ' · รอบ ' + esc(t.billing_cycle || '-') + (isMoved(t) ? ' (ย้ายรอบ)' : '') + '</div>' + who + '</div>' +
           '<div class="num">' + money(t.amount) + '</div></div>';
-      }).join('') : '<p class="muted">ไม่มีรายการ</p>') + '</div>' + nav('list');
+      }).join('') : '<p class="muted">ไม่มีรายการ</p>') + '</div></div>' + nav('list');
     $$('.seg button[data-f]').forEach(function (b) { b.onclick = function () { S.listFilter = b.dataset.f; render(); }; });
-    if ($('#pm')) { $('#pm').onclick = function () { S.month = L.addMonths(S.month, -1); render(); }; $('#nm').onclick = function () { S.month = L.addMonths(S.month, 1); render(); }; }
+    $$('.chips button[data-type]').forEach(function (b) { b.onclick = function () { S.listType = b.dataset.type; render(); }; });
+    function setMonth(m) { S.swipeIn = m > ym ? 1 : m < ym ? -1 : 0; S.month = m; render(); }
+    if (byMonth) {
+      $('#pm').onclick = function () { setMonth(L.addMonths(ym, -1)); };
+      $('#nm').onclick = function () { setMonth(L.addMonths(ym, 1)); };
+      monthSwipe($('#mview'), ym, setMonth);
+    } else S.swipeIn = 0;
     $('#q').oninput = function () { S.listQuery = this.value; clearTimeout(renderList._t); renderList._t = setTimeout(function () { render(); var q = $('#q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 300); };
     $$('.item').forEach(function (el) { el.onclick = function () { location.hash = '#edit/' + el.dataset.id; }; });
   }
@@ -575,11 +621,11 @@
   var H_VERB = { add: 'เพิ่ม', edit: 'แก้ไข', 'delete': 'ลบ', stop: 'หยุด', close: 'ปิดยอด', reopen: 'เปิดยอดอีกครั้ง' };
   var H_ENT = { tx: 'รายการ', settle: 'การโอน', rec: 'รายการประจำ', ch: 'ช่องทางจ่าย', debt: 'ยอดค้าง', inst: 'การจ่ายยอดค้าง' };
   var H_FIELD = { date: 'วันที่', description: 'ชื่อรายการ', amount: 'จำนวนเงิน', category_id: 'หมวดหมู่', channel_id: 'จ่ายผ่าน',
-    paid_by: 'คนจ่ายเงิน', repay: 'ยอดจ่ายคืน', note: 'โน้ต', bucket_id: 'กลุ่ม', receipt_url: 'ใบเสร็จ',
+    paid_by: 'คนจ่ายเงิน', repay: 'ยอดจ่ายคืน', billing_cycle: 'รอบบิล', note: 'โน้ต', bucket_id: 'กลุ่ม', receipt_url: 'ใบเสร็จ',
     name: 'ชื่อ', kind: 'ประเภท', last4: 'เลขท้ายบัตร', credit_limit: 'วงเงิน', limit_group: 'กลุ่มวงเงิน', cycle_start_day: 'วันตัดรอบ', due_day: 'วันครบกำหนด',
     pay_to_bank: 'ธนาคาร', pay_to_account: 'เลขบัญชี', color: 'สี', active: 'ใช้งาน', principal: 'ยอดเงิน', monthly_payment: 'เดือนละ',
     total_installments: 'จำนวนงวด', interest_rate: 'ดอกเบี้ย %', group: 'หมวด', debtor: 'คนจ่าย', creditor: 'จ่ายคืนให้', status: 'สถานะ', sort_order: 'ลำดับ' };
-  var OP_H = { tx_add: ['add', 'tx'], tx_update: ['edit', 'tx'], tx_delete: ['delete', 'tx'], settle_add: ['add', 'settle'], rec_add: ['add', 'rec'], rec_stop: ['stop', 'rec'],
+  var OP_H = { tx_add: ['add', 'tx'], tx_update: ['edit', 'tx'], tx_delete: ['delete', 'tx'], settle_add: ['add', 'settle'], settle_delete: ['delete', 'settle'], rec_add: ['add', 'rec'], rec_stop: ['stop', 'rec'],
     ch_add: ['add', 'ch'], ch_update: ['edit', 'ch'], ch_delete: ['delete', 'ch'], debt_add: ['add', 'debt'], debt_update: ['edit', 'debt'], inst_add: ['add', 'inst'], inst_delete: ['delete', 'inst'] };
 
   function histVal(f, v) {
@@ -600,11 +646,12 @@
     // ops still waiting to be sent show on top
     var pending = S.queue.filter(function (op) { return OP_H[op.op]; }).map(function (op) {
       var d = op.data || {}, src = op.op.indexOf('rec') === 0 ? rec[op.id] : byId[op.id];
+      if (op.op === 'settle_delete') d = (S.data.settlements || []).filter(function (x) { return x.id === op.id; })[0] || S.undone[op.id] || {};
       var t = Object.assign({}, src || {}, d);
-      var sum = op.op === 'settle_add' ? (d.kind === 'repay' ? 'โอนคืน ' : 'จ่ายบัตร ' + (d.cycle_or_ref || '') + ' ') + money(d.amount)
+      var sum = op.op.indexOf('settle_') === 0 ? (d.kind === 'repay' ? 'โอนคืน ' : 'จ่ายบัตร ' + (d.cycle_or_ref || '') + ' ') + money(d.amount)
         : (t.description || '') + ' ' + money(t.amount);
       return { by: op.by, action: OP_H[op.op][0], entity: OP_H[op.op][1], entity_id: op.id, summary: sum,
-        changes: op.op === 'settle_add' ? { from: [null, d.from], to: [null, d.to] } : null, at: '', pending: true };
+        changes: op.op.indexOf('settle_') === 0 ? { from: [null, d.from], to: [null, d.to] } : null, at: '', pending: true };
     }).reverse();
     return pending.concat(S.data.history || []);
   }
@@ -623,7 +670,7 @@
         var day = h.pending ? 'รอส่งเข้า Sheet' : String(h.at).slice(0, 10);
         var dl = day !== lastDay ? '<div class="daylabel">' + esc(day) + '</div>' : ''; lastDay = day;
         var who = h.by === 'A' || h.by === 'B' ? '<span class="pill ' + h.by.toLowerCase() + '">' + esc(n[h.by]) + '</span>' : '<span class="pill">ไม่ทราบ</span>';
-        var verb = h.entity === 'settle' ? 'บันทึก' : (H_VERB[h.action] || h.action), ent = H_ENT[h.entity] === undefined ? h.entity : H_ENT[h.entity];
+        var verb = h.entity === 'settle' && h.action === 'add' ? 'บันทึก' : (H_VERB[h.action] || h.action), ent = H_ENT[h.entity] === undefined ? h.entity : H_ENT[h.entity];
         var ch = h.changes || {}, lines = '';
         if (h.entity === 'settle') {
           if (ch.from && ch.to) lines = '<div class="muted small">' + esc(n[ch.from[1]] || ch.from[1]) + ' → ' + esc(ch.to[1] === 'card' ? 'บัตร' : (n[ch.to[1]] || ch.to[1])) + '</div>';
@@ -981,6 +1028,8 @@
       '<label>จ่ายผ่าน</label><select id="ch"><option value="">— เลือก —</option>' + activeChannels().map(function (c) {
         return '<option value="' + esc(c.id) + '"' + (c.id === v.channel_id ? ' selected' : '') + '>' + esc(chLabel(c)) + '</option>';
       }).join('') + '</select>' +
+      '<div id="bcw" hidden><label>รอบบิล</label><select id="bc"></select>' +
+      '<div class="muted small" style="margin-top:4px">ปกติคิดจากวันตัดรอบโดยประมาณ ถ้าบิลจริงตัดต่างไป เลือกรอบเองได้</div></div>' +
       '<label id="pbl">คนจ่ายเงิน</label><div class="seg" id="pb"><button type="button" data-v="A" class="' + (v.paid_by === 'A' ? 'on' : '') + '">' + esc(n.A) + '</button>' +
       '<button type="button" data-v="B" class="' + (v.paid_by === 'B' ? 'on' : '') + '">' + esc(n.B) + '</button></div>' +
       '<div class="muted small" id="pbh" style="margin-top:6px"></div>' +
@@ -1069,6 +1118,21 @@
       if (paidBy) $('#rpl').textContent = 'จำนวนที่ ' + n[other] + ' ต้องจ่ายคืน ' + n[paidBy];
     }
     $('#ch').addEventListener('change', payerHint); payerHint();
+    // billing cycle: auto from the cut day, or moved one cycle back/forward (real cut dates vary by a day or two)
+    var bcPick = t && isMoved(t) ? t.billing_cycle : '';
+    function fillCycle() {
+      var c = chById()[$('#ch').value], date = $('#date').value, card = isCardCh(c);
+      $('#bcw').hidden = !card || !/^\d{4}-\d{2}-\d{2}$/.test(date);
+      if ($('#bcw').hidden) return;
+      var auto = L.billingCycle(date, c), opts = [L.shiftCycle(auto, -1), L.shiftCycle(auto, 1)];
+      if (bcPick && bcPick !== auto && opts.indexOf(bcPick) < 0) opts.push(bcPick);
+      if (bcPick === auto) bcPick = '';
+      $('#bc').innerHTML = '<option value="">อัตโนมัติ: ' + esc(cycleName(auto)) + '</option>' + opts.map(function (x) {
+        return '<option value="' + x + '"' + (x === bcPick ? ' selected' : '') + '>ย้ายไป ' + esc(cycleName(x)) + '</option>';
+      }).join('');
+    }
+    $('#bc').onchange = function () { bcPick = this.value; };
+    $('#ch').addEventListener('change', fillCycle); $('#date').addEventListener('change', fillCycle); fillCycle();
     $('#cat').onchange = function () { if (!$('#ch').value && lastCh[this.value]) { $('#ch').value = lastCh[this.value]; payerHint(); } };
     $$('#pb button').forEach(function (b) { b.onclick = function () { paidBy = b.dataset.v; $$('#pb button').forEach(function (x) { x.classList.toggle('on', x === b); }); payerHint(); }; });
     $('#save').onclick = function () {
@@ -1091,7 +1155,8 @@
       }
       var data = { date: date, description: desc, amount: amount, amount_expr: expr,
         category_id: $('#cat').value, channel_id: ch, paid_by: paidBy,
-        split_a_pct: card ? (paidBy === 'A' ? 100 : 0) : L.splitFromRepay(paidBy, Math.abs(amount), repay), note: $('#note').value.trim() };
+        split_a_pct: card ? (paidBy === 'A' ? 100 : 0) : L.splitFromRepay(paidBy, Math.abs(amount), repay), note: $('#note').value.trim(),
+        billing_cycle: card ? $('#bc').value : '' };
       if ($('#cat').value) { lastCh[$('#cat').value] = ch; LS.set('kt_lastch', lastCh); }
       enqueue({ op: t ? 'tx_update' : 'tx_add', id: t ? t.id : newId('tx_'), data: data });
       if (S.afterSave) { S.afterSave(); S.afterSave = null; }
@@ -1108,6 +1173,34 @@
     if (!t) setTimeout(function () { amt.focus(); }, 50);
   }
 
+  // ---- undo a recorded transfer (card payment or repay)
+  function undoSettle(sid, ask) {
+    var st = (S.data.settlements || []).filter(function (x) { return x.id === sid; })[0];
+    if (!st) return;
+    var n = names();
+    if (ask && !confirm('ยกเลิกรายการ ' + (n[st.from] || st.from) + ' โอน ' + money(st.amount) + ' บาท (' + st.date + ')?')) return;
+    S.undone[sid] = Object.assign({}, st);
+    enqueue({ op: 'settle_delete', id: sid, data: {} });
+    render();
+    toast('ยกเลิกรายการโอนแล้ว');
+  }
+  function addSettle(data, msg) {
+    var sid = newId('st_');
+    enqueue({ op: 'settle_add', id: sid, data: data });
+    render();
+    toast(msg, 0, { label: 'เลิกทำ', fn: function () { undoSettle(sid, false); } });
+  }
+  function moveTx(id, to) {
+    var t = txs().filter(function (x) { return x.id === id; })[0];
+    if (!t || !L.isCycle(to)) return;
+    var from = t.billing_cycle;
+    enqueue({ op: 'tx_update', id: id, data: { billing_cycle: to } });
+    render();
+    toast('ย้าย "' + t.description + '" ไปบิล ' + to + ' แล้ว', 0, { label: 'เลิกทำ', fn: function () {
+      enqueue({ op: 'tx_update', id: id, data: { billing_cycle: from } }); render(); toast('ย้ายกลับบิล ' + from + ' แล้ว');
+    } });
+  }
+
   // ---- what we must pay this month (card bills + debts)
   function renderDue(app) {
     var n = names(), label = L.labelOfYm(S.dueYm), settlements = S.data.settlements || [];
@@ -1121,6 +1214,29 @@
     });
     var debts = (S.data.debts || []).filter(function (d) { return d.status === 'open' && !d.creditor && Number(d.monthly_payment) > 0; });
     var tiles = cards.slice().sort(bySort);
+    var prevL = L.shiftCycle(label, -1), nextL = L.shiftCycle(label, 1);
+    function billItems(c) {
+      var cut = Number(c.cycle_start_day) || 0;
+      var rows = txs().filter(function (t) { return t.channel_id === c.id && t.billing_cycle === label; })
+        .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+      return rows.map(function (t) {
+        var d = Number(String(t.date).slice(8, 10)), near = cut && Math.abs(d - cut) <= 2;
+        return '<div class="item mv"><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + '</div>' +
+          '<div class="muted small">' + shortDate(t.date) + (t.paid_by ? ' · ' + esc(n[t.paid_by]) + ' รูด' : '') +
+          (isMoved(t) ? ' · <span class="pill">ย้ายมาจาก ' + esc(autoCycle(t)) + '</span>' : near ? ' · <span class="pill warn">ใกล้วันตัดรอบ</span>' : '') + '</div></div>' +
+          '<div class="mvr"><div class="num">' + money(t.amount) + '</div><div class="mvb">' +
+          '<button type="button" data-mv="' + esc(t.id) + '" data-to="' + prevL + '" aria-label="ย้ายไปบิล ' + prevL + '">‹ ' + prevL + '</button>' +
+          '<button type="button" data-mv="' + esc(t.id) + '" data-to="' + nextL + '" aria-label="ย้ายไปบิล ' + nextL + '">' + nextL + ' ›</button></div></div></div>';
+      }).join('');
+    }
+    function paidLines(b) {
+      var ps = settlements.filter(function (s) { return s.kind === 'card_payment' && s.cycle_or_ref === b.ref; });
+      if (!ps.length) return '';
+      return '<div class="paid">' + ps.map(function (s) {
+        return '<div class="row between small"><span>' + esc(n[s.from] || s.from) + ' โอนแล้ว ' + money(s.amount) + ' <span class="muted">· ' + shortDate(s.date) + '</span></span>' +
+          '<button type="button" class="undo" data-undo="' + esc(s.id) + '">ยกเลิก</button></div>';
+      }).join('') + '</div>';
+    }
     app.innerHTML = header('บัตรเครดิต') +
       (tiles.length ? '<div class="row between"><h2>บัตรของเรา</h2><a href="#channels" class="small">จัดการบัตร ›</a></div><div class="cards hscroll">' + tiles.map(cardTile).join('') + '</div>' +
         '<p class="muted small">วงเงินคงเหลือคิดจากยอดที่บันทึกในแอปและยังไม่ถึงกำหนดจ่าย เป็นตัวเลขโดยประมาณ</p>' : '') +
@@ -1139,7 +1255,11 @@
           (b.leftA > 0 ? '<button class="btn small" data-pay="A" data-ref="' + esc(b.ref) + '" data-amt="' + b.leftA + '">' + esc(n.A) + ' โอนแล้ว</button>' : (b.a > 0 ? '<span class="pill a">ครบ</span>' : '')) + '</div>' +
           '<div class="row between" style="margin-top:6px"><span>' + esc(n.B) + ': ' + money(b.b) + (b.paidB ? ' (โอนแล้ว ' + money(b.paidB) + ')' : '') + '</span>' +
           (b.leftB > 0 ? '<button class="btn small" data-pay="B" data-ref="' + esc(b.ref) + '" data-amt="' + b.leftB + '">' + esc(n.B) + ' โอนแล้ว</button>' : (b.b > 0 ? '<span class="pill b">ครบ</span>' : '')) + '</div>' +
-          (b.unknown ? '<div class="banner">ยังไม่ระบุคนจ่ายเงิน ' + money(b.unknown) + ' บาท ไปเติมที่หน้ารายการ</div>' : '') + '</div>';
+          paidLines(b) +
+          (b.unknown ? '<div class="banner">ยังไม่ระบุคนจ่ายเงิน ' + money(b.unknown) + ' บาท ไปเติมที่หน้ารายการ</div>' : '') +
+          '<details class="billitems" data-ref="' + esc(b.ref) + '"' + (S.openBills[b.ref] ? ' open' : '') + '><summary>รายการในบิลนี้ (' + b.count + ') · ย้ายไปบิลอื่น</summary>' +
+          '<p class="muted small">วันตัดรอบที่ตั้งไว้เป็นค่าประมาณ ถ้าบิลจริงตัดต่างไป กด ‹ หรือ › เพื่อย้ายรายการไปบิลก่อนหน้าหรือบิลถัดไป</p>' +
+          '<div class="list">' + billItems(x.ch) + '</div></details></div>';
       }).join('') +
       (debts.length ? '<h2>ผ่อนกับบัตร/สินเชื่อ</h2>' + debts.map(function (d) {
         var st = L.debtStats(d, S.data.installments || []);
@@ -1152,33 +1272,61 @@
       b.onclick = function () {
         var who = b.dataset.pay, amt = Number(b.dataset.amt);
         if (!confirm(names()[who] + ' โอน ' + money(amt) + ' บาท เข้าบัญชีจ่ายบัตรแล้ว?')) return;
-        enqueue({ op: 'settle_add', id: newId('st_'), data: { date: today(), from: who, to: 'card', amount: amt, kind: 'card_payment', cycle_or_ref: b.dataset.ref, note: '' } });
-        toast('บันทึกการโอนแล้ว');
+        addSettle({ date: today(), from: who, to: 'card', amount: amt, kind: 'card_payment', cycle_or_ref: b.dataset.ref, note: '' }, 'บันทึกการโอนแล้ว');
       };
     });
+    $$('[data-undo]').forEach(function (b) { b.onclick = function () { undoSettle(b.dataset.undo, true); }; });
+    $$('details.billitems').forEach(function (d) { d.addEventListener('toggle', function () { S.openBills[d.dataset.ref] = d.open; }); });
+    $$('[data-mv]').forEach(function (b) { b.onclick = function () { moveTx(b.dataset.mv, b.dataset.to); }; });
   }
 
-  // ---- who owes whom (non-card channels)
+  // ---- who owes whom (non-card channels), both directions, netted
   function renderSettle(app) {
-    var n = names(), o = L.owe(txs(), chById(), S.data.settlements || []);
-    var debtor = o.aOwesB > 0 ? 'A' : 'B', creditor = debtor === 'A' ? 'B' : 'A', amt = Math.abs(o.aOwesB);
-    var hist = (S.data.settlements || []).filter(function (s) { return s.kind === 'repay'; }).slice(-20).reverse();
+    var n = names(), o = L.oweDetail(txs(), chById(), S.data.settlements || []), chs = chById();
+    var debtor = o.net > 0 ? 'A' : 'B', creditor = debtor === 'A' ? 'B' : 'A', amt = Math.abs(o.net);
+    function line(label, v, cls) { return '<div class="row between' + (cls ? ' ' + cls : '') + '" style="margin:6px 0"><span>' + label + '</span><span class="num">' + v + '</span></div>'; }
+    function items(list) {
+      var rows = list.slice().sort(function (a, b) { return a.t.date < b.t.date ? 1 : a.t.date > b.t.date ? -1 : 0; });
+      return rows.slice(0, 80).map(function (x) {
+        return '<div class="item" data-id="' + esc(x.t.id) + '"><div class="grow"><div>' + esc(x.t.description) + '</div><div class="muted small">' + esc(x.t.date) + ' · ' + esc(chLabel(chs[x.t.channel_id])) +
+          ' · ยอด ' + money(x.t.amount) + '</div></div><div class="num">' + money(x.back) + '</div></div>';
+      }).join('') + (rows.length > 80 ? '<p class="muted small">แสดง 80 รายการล่าสุด ดูทั้งหมดที่แท็ปรายการ</p>' : '');
+    }
+    var hist = o.repays.slice().sort(function (a, b) { return String(a.date) < String(b.date) ? 1 : String(a.date) > String(b.date) ? -1 : 0; }).slice(0, 30);
+    var gross = o.bOwesA - o.sentBA, gross2 = o.aOwesB - o.sentAB;
     app.innerHTML = header('PromptPay') +
-      '<div class="card"><p class="muted small" style="margin-top:0">นับจากยอด "ต้องจ่ายคืน" ของรายการที่ไม่ใช่บัตรเครดิต เช่น PromptPay หักด้วยยอดที่โอนคืนแล้ว (บัตรเครดิตดูที่หน้า "บัตรเครดิต")</p>' +
+      '<div class="card">' +
       (amt < 0.01 ? '<div class="big">ไม่มีใครค้างใคร</div>' :
-        '<div class="muted">' + esc(n[debtor]) + ' ต้องโอนให้ ' + esc(n[creditor]) + '</div><div class="big num">' + money(amt) + '</div>' +
-        '<p></p><button class="btn" id="repay">บันทึกว่าโอนคืนแล้ว</button>') +
+        '<div class="muted">หักลบสองฝั่งแล้ว ' + esc(n[debtor]) + ' ต้องโอนให้ ' + esc(n[creditor]) + '</div><div class="big num">' + money(amt) + '</div>' +
+        '<p></p><button class="btn" id="repay" data-from="' + debtor + '">บันทึกว่า ' + esc(n[debtor]) + ' โอนให้ ' + esc(n[creditor]) + ' แล้ว</button>') +
+      '<p style="margin:10px 0 0"><button class="btn ghost small" id="repay2" data-from="' + (amt < 0.01 ? 'A' : creditor) + '">บันทึกการโอนอีกทาง (' + esc(n[amt < 0.01 ? 'A' : creditor]) + ' → ' + esc(n[amt < 0.01 ? 'B' : debtor]) + ')</button></p>' +
       (o.skipped ? '<div class="banner">มี ' + o.skipped + ' รายการที่ยังไม่ระบุคนจ่ายเงิน จึงยังไม่นับ</div>' : '') + '</div>' +
+      '<div class="card"><h2 style="margin-top:0">ที่มาของยอด</h2>' +
+      line(esc(n.B) + ' ต้องคืน ' + esc(n.A) + ' <span class="muted small">(' + o.itemsBOwesA.length + ' รายการที่ ' + esc(n.A) + ' จ่าย)</span>', money(o.bOwesA)) +
+      (o.sentBA ? line('<span class="muted">' + esc(n.B) + ' โอนคืนแล้ว</span>', '−' + money(o.sentBA), 'muted') : '') +
+      line(esc(n.A) + ' ต้องคืน ' + esc(n.B) + ' <span class="muted small">(' + o.itemsAOwesB.length + ' รายการที่ ' + esc(n.B) + ' จ่าย)</span>', money(o.aOwesB)) +
+      (o.sentAB ? line('<span class="muted">' + esc(n.A) + ' โอนคืนแล้ว</span>', '−' + money(o.sentAB), 'muted') : '') +
+      '<div class="sep"></div>' +
+      line('<b>หักลบกัน</b> <span class="muted small">' + money(gross) + ' − ' + money(gross2) + '</span>', amt < 0.01 ? '0.00' : '<b>' + esc(n[debtor]) + ' โอน ' + money(amt) + '</b>') +
+      '<p class="muted small" style="margin-bottom:0">ทั้งสองคนต่างมียอดต้องคืนกัน แอปจึงเอามาหักลบกันให้ก่อน แล้วเหลือโอนทางเดียว ไม่ต้องโอนไปกลับ (นับเฉพาะรายการที่ไม่ใช่บัตรเครดิต)</p></div>' +
+      (o.itemsBOwesA.length ? '<details class="card"><summary>รายการที่ ' + esc(n.A) + ' จ่าย · ' + esc(n.B) + ' ต้องคืน (' + o.itemsBOwesA.length + ')</summary><div class="list">' + items(o.itemsBOwesA) + '</div></details>' : '') +
+      (o.itemsAOwesB.length ? '<details class="card"><summary>รายการที่ ' + esc(n.B) + ' จ่าย · ' + esc(n.A) + ' ต้องคืน (' + o.itemsAOwesB.length + ')</summary><div class="list">' + items(o.itemsAOwesB) + '</div></details>' : '') +
       (hist.length ? '<h2>ประวัติการโอนคืน</h2><div class="card list">' + hist.map(function (s) {
-        return '<div class="item"><div class="grow">' + esc(n[s.from] || s.from) + ' → ' + esc(n[s.to] || s.to) + '<div class="muted small">' + esc(s.date) + '</div></div><div class="num">' + money(s.amount) + '</div></div>';
+        return '<div class="item static"><div class="grow">' + esc(n[s.from] || s.from) + ' → ' + esc(n[s.to] || s.to) + '<div class="muted small">' + esc(s.date) + '</div></div><div class="num">' + money(s.amount) + '</div>' +
+          '<button type="button" class="undo" data-undo="' + esc(s.id) + '">ยกเลิก</button></div>';
       }).join('') + '</div>' : '') + nav('settle');
-    if ($('#repay')) $('#repay').onclick = function () {
-      var v = prompt('จำนวนที่ ' + n[debtor] + ' โอนให้ ' + n[creditor], amt.toFixed(2));
+    function ask(from, def) {
+      var to = from === 'A' ? 'B' : 'A';
+      var v = prompt('จำนวนที่ ' + n[from] + ' โอนให้ ' + n[to], def ? def.toFixed(2) : '');
       if (v === null) return;
       var x; try { x = C.evaluate(v); } catch (e) { return toast(e.message); }
-      enqueue({ op: 'settle_add', id: newId('st_'), data: { date: today(), from: debtor, to: creditor, amount: x, kind: 'repay', cycle_or_ref: '', note: '' } });
-      toast('บันทึกการโอนคืนแล้ว');
-    };
+      if (!(x > 0)) return toast('จำนวนเงินไม่ถูกต้อง');
+      addSettle({ date: today(), from: from, to: to, amount: x, kind: 'repay', cycle_or_ref: '', note: '' }, 'บันทึก ' + n[from] + ' โอนให้ ' + n[to] + ' ' + money(x) + ' แล้ว');
+    }
+    if ($('#repay')) $('#repay').onclick = function () { ask(debtor, amt); };
+    $('#repay2').onclick = function () { ask(this.dataset.from, 0); };
+    $$('[data-undo]').forEach(function (b) { b.onclick = function () { undoSettle(b.dataset.undo, true); }; });
+    $$('details .item[data-id]').forEach(function (el) { el.onclick = function () { location.hash = '#edit/' + el.dataset.id; }; });
   }
 
   // ---- settings
