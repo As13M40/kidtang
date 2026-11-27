@@ -815,6 +815,12 @@
   }
 
   // ------------------------------------------------------------ boot
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+  // Updates: files are always revalidated with the server (see sw.js), so a fresh open shows the newest version.
+  // Also re-check the worker whenever the app comes back to the front.
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
+      document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') reg.update().catch(function () {}); });
+    }).catch(function () {});
+  }
   render();
 })();

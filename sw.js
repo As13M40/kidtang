@@ -1,10 +1,10 @@
 // Service worker: caches the app shell so the app opens offline. API calls (Apps Script) are never cached.
-const VERSION = 'kidtang-v5';
+const VERSION = 'kidtang-v6';
 const SHELL = ['./', 'index.html', 'style.css', 'calc.js', 'logic.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'no-cache' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -17,9 +17,9 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   // network first so updates arrive quickly; fall back to cache when offline
   e.respondWith(
-    fetch(e.request).then((res) => {
-      const copy = res.clone();
-      caches.open(VERSION).then((c) => c.put(e.request, copy));
+    // no-cache: always revalidate with the server (cheap 304) instead of trusting the browser's 10-minute cache
+    fetch(e.request.url, { cache: 'no-cache', credentials: 'same-origin' }).then((res) => {
+      if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
       return res;
     }).catch(() => caches.match(e.request).then((r) => r || caches.match('index.html')))
   );
