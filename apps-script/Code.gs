@@ -774,7 +774,7 @@ function dailyJob() {
 function calendar_(name, emails) {
   var found = CalendarApp.getCalendarsByName(name);
   if (found.length) return found[0];
-  // Sharing the new calendar with B is a one-time manual step in Google Calendar settings (see README).
+  // shareCalendar() shares it with B (installTriggers runs it once).
   return CalendarApp.createCalendar(name, { timeZone: TZ });
 }
 
@@ -791,9 +791,31 @@ function weeklyBackup() {
   files.slice(12).forEach(function (f) { f.setTrashed(true); });
 }
 
-/** Run once from the editor to create the daily (08:00) and weekly (Sunday 03:00) triggers. */
+/**
+ * Shares the reminder calendar (see events, read-only) with the second address in Settings → notify_emails.
+ * Needs the Calendar advanced service: Apps Script editor → Services (+) → Google Calendar API → Add.
+ * Safe to run again: does nothing when it is already shared.
+ */
+function shareCalendar() {
+  var s = settings_(), emails = notifyEmails_(), to = emails[1];
+  if (!to) throw new Error('ใส่อีเมลคนที่ 2 ใน Settings → notify_emails ก่อน');
+  if (typeof Calendar === 'undefined') throw new Error('ยังไม่ได้เปิด Google Calendar API: ในหน้า Apps Script กด Services (+) → Google Calendar API → Add แล้วรันใหม่');
+  var id = calendar_(s.calendar_name || 'คิดตัง', emails).getId();
+  var rules = Calendar.Acl.list(id).items || [];
+  if (rules.some(function (r) { return r.scope && String(r.scope.value).toLowerCase() === to.toLowerCase(); })) {
+    console.log('แชร์ปฏิทินกับ ' + to + ' อยู่แล้ว');
+    return 'already_shared';
+  }
+  Calendar.Acl.insert({ role: 'reader', scope: { type: 'user', value: to } }, id);
+  console.log('แชร์ปฏิทินกับ ' + to + ' แล้ว');
+  return 'shared';
+}
+
+/** Run once from the editor: daily (08:00) and weekly (Sunday 03:00) triggers, then shares the calendar with B. */
 function installTriggers() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('dailyJob').timeBased().atHour(8).everyDays(1).inTimezone(TZ).create();
   ScriptApp.newTrigger('weeklyBackup').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(3).inTimezone(TZ).create();
+  console.log('ตั้งงานแจ้งเตือนรายวันและสำรองข้อมูลรายสัปดาห์แล้ว');
+  shareCalendar();
 }

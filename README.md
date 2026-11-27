@@ -51,7 +51,7 @@ Settings → Pages → Source: **Deploy from a branch** → Branch: `main` / `(r
 
 ### 4. แชร์ปฏิทิน "คิดตัง" ให้อีกคน
 
-ปฏิทินถูกสร้างเองในบัญชีที่ deploy สคริปต์เมื่อมีการแจ้งเตือนครั้งแรก (หรือรัน `dailyJob` เองหนึ่งครั้ง) จากนั้นเปิด Google Calendar → ตั้งค่าของปฏิทิน "คิดตัง" → แชร์กับอีเมลของอีกคน
+ปฏิทิน "คิดตัง" ถูกสร้างในบัญชีที่ deploy สคริปต์ แล้วแชร์ให้อีเมลคนที่ 2 ใน `notify_emails` แบบดูได้อย่างเดียว ตอนรัน `installTriggers` (หรือรัน `shareCalendar` เอง) ต้องเปิด Services (+) → Google Calendar API ใน Apps Script ก่อนหนึ่งครั้ง
 
 ## อัปเดตโค้ด
 
