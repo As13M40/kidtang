@@ -246,3 +246,5 @@ details > summary { cursor: pointer; color: var(--brand-ink); font-size: 14px; p
 .paid { margin-top: 8px; padding: 6px 10px; border-radius: 10px; background: var(--line); }
 .paid .row { margin: 4px 0; align-items: center; gap: 8px; }
 .list .item.static { cursor: default; align-items: center; }
+.card.overdue { border-color: var(--warn); }
+.odbill + .odbill { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }

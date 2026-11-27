@@ -667,35 +667,107 @@ function dueDate_(ch, label) {
   return new Date(c.y, c.mo, Math.min(day, lastDayOf_(c.y, c.mo)), 12, 0, 0); // 31 -> last day when the month is shorter
 }
 
-function dailyJob() {
-  var s = settings_(), days = Number(s.remind_days_before || 3);
-  var today = new Date(); today.setHours(12, 0, 0, 0);
-  var target = new Date(today.getTime() + days * 86400000);
-  var emails = notifyEmails_();
-  var reminders = table_('Reminders');
-  var done = {};
-  reminders.forEach(function (r) { done[r.source + '|' + r.source_id + '|' + cell_(r.for_date)] = true; });
+var APP_URL = 'https://as13m40.github.io/kidtang/';
+var TRACK_FROM_DEFAULT = '2026-11'; // bills before this month were settled outside the app
+
+function ymd_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); }
+function money_(n) { return Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function r2_(x) { return Math.round(x * 100) / 100; }
+function cycleOfYm_(y, mo) { y += Math.floor(mo / 12); mo = ((mo % 12) + 12) % 12; return MON[mo] + '-' + String(y).slice(2); }
+
+/** Same as logic.js cardBill: each person's share of a card bill minus what they recorded as paid. */
+function cardBill_(tx, settlements, ch, label) {
+  var total = 0, a = 0, b = 0, unknown = 0, paidA = 0, paidB = 0, ref = ch.id + '|' + label;
+  tx.forEach(function (t) {
+    if (t.channel_id !== ch.id || String(t.billing_cycle).replace(/^'/, '') !== label) return;
+    var amt = Number(t.amount) || 0;
+    total += amt;
+    if (t.paid_by === 'A') a += amt; else if (t.paid_by === 'B') b += amt; else unknown += amt;
+  });
+  settlements.forEach(function (s) {
+    if (s.kind !== 'card_payment' || s.cycle_or_ref !== ref) return;
+    if (s.from === 'A') paidA += Number(s.amount) || 0; else if (s.from === 'B') paidB += Number(s.amount) || 0;
+  });
+  return { total: r2_(total), unknown: r2_(unknown), leftA: r2_(Math.max(0, a - paidA)), leftB: r2_(Math.max(0, b - paidB)) };
+}
+
+/**
+ * Card bills that need a reminder today:
+ *  - 'upcoming': due within remind_days_before days (sent once per bill)
+ *  - 'overdue' : due date passed and someone still has something left to pay (sent once per bill)
+ * Only bills from track_bills_from (yyyy-MM) on; older ones were paid before the app.
+ */
+function billsToRemind_(today, s, done) {
+  var days = Number(s.remind_days_before || 3), from = String(s.track_bills_from || TRACK_FROM_DEFAULT);
+  var fy = Number(from.slice(0, 4)), fm = Number(from.slice(5, 7)) - 1;
   var tx = table_('Transactions').filter(function (r) { return !r.deleted_at; });
+  var st = table_('Settlements').filter(function (r) { return !r.deleted_at; });
+  var out = [];
+  table_('Channels').filter(function (c) { return c.settle_rule === 'card_split' && c.active !== false && c.active !== 'FALSE'; }).forEach(function (ch) {
+    var months = (today.getFullYear() - fy) * 12 + today.getMonth() - fm + 2;
+    for (var k = 0; k < months; k++) {
+      var label = cycleOfYm_(fy, fm + k), due = dueDate_(ch, label);
+      var daysTo = Math.round((due.getTime() - today.getTime()) / 86400000);
+      var kind = daysTo < 0 ? 'overdue' : daysTo <= days ? 'upcoming' : null;
+      if (!kind || done['card|' + ch.id + '|' + label + '|' + kind]) continue;
+      var bill = cardBill_(tx, st, ch, label);
+      if (bill.leftA + bill.leftB + bill.unknown < 0.01) continue;
+      out.push({ kind: kind, ch: ch, label: label, due: due, bill: bill, daysTo: daysTo });
+    }
+  });
+  return out;
+}
+
+function dailyJob() {
+  var s = settings_();
+  var today = new Date(); today.setHours(12, 0, 0, 0);
+  var emails = notifyEmails_(), names = { A: s.user_a_name || 'A', B: s.user_b_name || 'B' };
+  var done = {};
+  table_('Reminders').forEach(function (r) {
+    var status = r.status === 'sent' ? 'upcoming' : r.status; // rows from the first version
+    done[r.source + '|' + r.source_id + '|' + status] = true;
+  });
+  var items = billsToRemind_(today, s, done);
+  if (!items.length) return;
   var cal = calendar_(s.calendar_name || 'คิดตัง', emails);
 
-  table_('Channels').filter(function (c) { return c.settle_rule === 'card_split' && c.active !== false; }).forEach(function (ch) {
-    [0, 1].forEach(function (k) {
-      var y = target.getFullYear(), mo = target.getMonth() + k;
-      var label = MON[((mo % 12) + 12) % 12] + '-' + String(y + Math.floor(mo / 12)).slice(2);
-      var due = dueDate_(ch, label);
-      if (Utilities.formatDate(due, TZ, 'yyyy-MM-dd') !== Utilities.formatDate(target, TZ, 'yyyy-MM-dd')) return;
-      var total = tx.filter(function (t) { return t.channel_id === ch.id && t.billing_cycle === label; })
-        .reduce(function (a, t) { return a + Number(t.amount); }, 0);
-      if (total <= 0) return;
-      var key = 'card|' + ch.id + '|' + label + '|' + Utilities.formatDate(due, TZ, 'yyyy-MM-dd');
-      if (done[key]) return;
-      var title = 'จ่ายบัตร ' + ch.name + ' (' + ch.last4 + ') ' + total.toLocaleString('en-US', { minimumFractionDigits: 2 }) + ' บาท';
-      var ev = cal.createAllDayEvent(title, due, { description: 'โอนเข้าบัญชี ' + ch.pay_to_bank + ' ' + ch.pay_to_account });
-      ev.addPopupReminder(24 * 60);
-      emails.forEach(function (to) { MailApp.sendEmail(to, 'kidtang: ใกล้ครบกำหนด ' + title, 'ครบกำหนด ' + Utilities.formatDate(due, TZ, 'd MMM yyyy')); });
-      appendRow_('Reminders', { id: 'rm_' + Utilities.getUuid().slice(0, 8), source: 'card', source_id: ch.id + '|' + label,
-        for_date: due, channel: 'email+calendar', calendar_event_id: ev.getId(), sent_at: now_(), status: 'sent' });
-    });
+  items.forEach(function (it) {
+    var b = it.bill, ch = it.ch;
+    var who = [];
+    if (b.leftA > 0) who.push(names.A + ' ' + money_(b.leftA));
+    if (b.leftB > 0) who.push(names.B + ' ' + money_(b.leftB));
+    if (b.unknown > 0) who.push('ยังไม่ระบุคนจ่าย ' + money_(b.unknown));
+    it.title = (it.kind === 'overdue' ? 'เลยกำหนด: ' : '') + 'จ่ายบัตร ' + ch.name + ' (' + String(ch.last4).replace(/^'/, '') + ') ' + it.label;
+    it.lines = who;
+    var evDay = it.kind === 'overdue' ? today : it.due;
+    var ev = cal.createAllDayEvent(it.title + ' · ' + who.join(', '), evDay,
+      { description: 'ครบกำหนด ' + Utilities.formatDate(it.due, TZ, 'd MMM yyyy') + '\nโอนเข้า ' + (ch.pay_to_bank || '') + ' ' + String(ch.pay_to_account || '').replace(/^'/, '') + '\n' + APP_URL + '#due' });
+    if (it.kind === 'upcoming') ev.addPopupReminder(24 * 60);
+    it.eventId = ev.getId();
+  });
+
+  // one email per person, listing only the bills where they still have something to pay
+  ['A', 'B'].forEach(function (p, idx) {
+    var to = emails[idx];
+    if (!to) return;
+    var mine = items.filter(function (it) { return (p === 'A' ? it.bill.leftA : it.bill.leftB) > 0 || it.bill.unknown > 0; });
+    if (!mine.length) return;
+    var over = mine.filter(function (it) { return it.kind === 'overdue'; }).length;
+    var subject = 'kidtang: ' + (over ? 'บิลบัตรเลยกำหนดยังไม่ได้จ่าย ' + over + ' ใบ' : 'ใกล้ครบกำหนดจ่ายบัตร ' + mine.length + ' ใบ');
+    var body = 'สวัสดี ' + names[p] + '\n\n' + mine.map(function (it) {
+      var left = p === 'A' ? it.bill.leftA : it.bill.leftB;
+      return it.title + '\n' +
+        '  ครบกำหนด ' + Utilities.formatDate(it.due, TZ, 'd MMM yyyy') + (it.kind === 'upcoming' ? ' (อีก ' + it.daysTo + ' วัน)' : '') + '\n' +
+        '  ส่วนของคุณที่ยังไม่ได้โอน ' + money_(left) + ' บาท' + (it.bill.unknown > 0 ? ' (มีรายการที่ยังไม่ระบุคนจ่าย ' + money_(it.bill.unknown) + ')' : '') + '\n' +
+        '  โอนเข้า ' + (it.ch.pay_to_bank || '') + ' ' + String(it.ch.pay_to_account || '').replace(/^'/, '');
+    }).join('\n\n') + '\n\n' + (over ? 'บิลที่เลยกำหนดย้ายไปแสดงในแท็บ "ยอดค้าง" แล้ว ' : '') +
+      'โอนแล้วกด "โอนแล้ว" ในแอปเพื่อหยุดแจ้งเตือน\n' + APP_URL + (over ? '#owe' : '#due');
+    MailApp.sendEmail(to, subject, body);
+  });
+
+  items.forEach(function (it) {
+    appendRow_('Reminders', { id: 'rm_' + Utilities.getUuid().slice(0, 8), source: 'card', source_id: it.ch.id + '|' + it.label,
+      for_date: it.due, channel: 'email+calendar', calendar_event_id: it.eventId, sent_at: now_(), status: it.kind });
   });
 }
 

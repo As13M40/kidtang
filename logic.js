@@ -147,6 +147,22 @@
       paidA: r2(paidA), paidB: r2(paidB), leftA: r2(Math.max(0, a - paidA)), leftB: r2(Math.max(0, b - paidB)), ref: ref };
   }
 
+  /** Card bills past their due date with something still unpaid, from fromYm ('2026-11') on. Oldest first. */
+  function overdueBills(txs, channels, settlements, todayIso, fromYm) {
+    var labels = {};
+    (txs || []).forEach(function (t) { if (isCycle(t.billing_cycle) && ymOfCycle(t.billing_cycle) >= fromYm) labels[t.billing_cycle] = true; });
+    var out = [];
+    (channels || []).forEach(function (ch) {
+      if (ch.settle_rule !== 'card_split' || ch.active === false || ch.active === 'FALSE') return;
+      Object.keys(labels).forEach(function (label) {
+        if (dueDate(ch, label) >= todayIso) return;
+        var b = cardBill(txs, ch, label, settlements);
+        if (b.leftA + b.leftB + b.unknown >= 0.01) out.push({ ch: ch, label: label, bill: b });
+      });
+    });
+    return out.sort(function (x, y) { return x.bill.due < y.bill.due ? -1 : x.bill.due > y.bill.due ? 1 : 0; });
+  }
+
   /** Recurring items due on or before today. */
   function dueRecurring(rec, todayIso) {
     return (rec || []).filter(function (r) { return r.active !== false && r.active !== 'FALSE' && r.next_date && String(r.next_date) <= todayIso; });
@@ -208,6 +224,6 @@
 
   var api = { MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, thMonth: thMonth, isCard: isCard,
     billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, splitA: splitA, repayOf: repayOf, splitFromRepay: splitFromRepay, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
-    oweDetail: oweDetail, isCycle: isCycle, shiftCycle: shiftCycle, ymOfCycle: ymOfCycle, dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
+    oweDetail: oweDetail, overdueBills: overdueBills, isCycle: isCycle, shiftCycle: shiftCycle, ymOfCycle: ymOfCycle, dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KTLogic = api;
 })(typeof window !== 'undefined' ? window : this);

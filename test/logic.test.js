@@ -124,3 +124,19 @@ assert.ok(L.isCycle('Nov-26') && !L.isCycle('') && !L.isCycle('2026-11'));
   assert.strictEqual(d.net, -650); // B owes A 1150-200 = 950, A owes B 400-100 = 300 -> B sends A 650
 }
 console.log('cycle move and both-direction tests passed');
+// overdue card bills (shown on the outstanding tab)
+{
+  const u = { id: 'u', kind: 'credit_card', settle_rule: 'card_split', cycle_start_day: 5, due_day: 30, active: true };
+  const txs = [
+    { channel_id: 'u', amount: 300, paid_by: 'B', billing_cycle: 'Nov-26' },
+    { channel_id: 'u', amount: 100, paid_by: 'A', billing_cycle: 'Nov-26' },
+    { channel_id: 'u', amount: 50, paid_by: 'B', billing_cycle: 'Oct-26' },   // before tracking starts
+    { channel_id: 'u', amount: 70, paid_by: 'B', billing_cycle: 'Dec-26' }];  // not due yet
+  const st = [{ kind: 'card_payment', from: 'A', to: 'card', amount: 100, cycle_or_ref: 'u|Nov-26' }];
+  assert.deepStrictEqual(L.overdueBills(txs, [u], st, '2026-11-30', '2026-11'), []);
+  const od = L.overdueBills(txs, [u], st, '2026-12-01', '2026-11');
+  assert.deepStrictEqual(od.map(x => [x.label, x.bill.leftA, x.bill.leftB]), [['Nov-26', 0, 300]]);
+  st.push({ kind: 'card_payment', from: 'B', to: 'card', amount: 300, cycle_or_ref: 'u|Nov-26' });
+  assert.deepStrictEqual(L.overdueBills(txs, [u], st, '2026-12-01', '2026-11'), []);
+}
+console.log('overdue tests passed');

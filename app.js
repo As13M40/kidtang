@@ -817,7 +817,9 @@
   }
 
   // ---- outstanding balances (Debts + Installments): loans/help for family, and monthly PromptPay food + card amounts
-  var OWE_GROUPS = [['loan', 'รายการผ่อน, ช่วยที่บ้าน'], ['monthly', 'ค่ากิน + บัตรเครดิต']];
+  var OWE_GROUPS = [['loan', 'รายการผ่อน + อื่นๆ'], ['monthly', 'ยอดค้าง PromptPay']];
+  function trackFrom() { return String((S.data.settings || {}).track_bills_from || '2026-11'); }
+  function overdue() { return L.overdueBills(txs(), activeChannels(), S.data.settlements || [], today(), trackFrom()); }
   function debtList() { return (S.data.debts || []).filter(function (d) { return d.status !== 'deleted'; }).sort(bySort); }
   function instList() { return S.data.installments || []; }
   function debtWho(d) { var n = names(); return d.creditor ? n[d.debtor] + ' ต้องคืน ' + n[d.creditor] : n[d.debtor] + ' ผ่อน/จ่ายเอง'; }
@@ -869,7 +871,19 @@
         (st.paid > 0 && !isClosed ? '<div class="pbar"><i style="width:' + st.pct.toFixed(1) + '%"></i></div><div class="muted small">จ่ายแล้ว ' + money(st.paid) + ' จาก ' + money(st.principal) + '</div>' : '') +
         '</div><div class="num">' + (isClosed ? '<span class="muted">' + money(st.principal) + '</span>' : money(st.remaining)) + '</div></div>';
     }
-    app.innerHTML = header('ยอดค้าง') +
+    var od = overdue();
+    var odHtml = od.length ? '<div class="card overdue"><h2 style="margin-top:0">บิลบัตรเลยกำหนด ยังไม่ได้โอน</h2>' + od.map(function (x) {
+      var b = x.bill;
+      function who(p) {
+        var left = p === 'A' ? b.leftA : b.leftB;
+        return left > 0 ? '<div class="row between" style="margin-top:6px"><span>' + esc(n[p]) + ' ค้าง ' + money(left) + '</span>' +
+          '<button class="btn small" data-odpay="' + p + '" data-ref="' + esc(b.ref) + '" data-amt="' + left + '">' + esc(n[p]) + ' โอนแล้ว</button></div>' : '';
+      }
+      return '<div class="odbill"><div class="row between"><b>' + esc(chLabel(x.ch)) + ' · ' + esc(x.label) + '</b><span class="pill warn">เลยกำหนด ' + shortDate(b.due) + '</span></div>' +
+        '<div class="muted small">โอนเข้า ' + esc(x.ch.pay_to_bank) + ' ' + esc(x.ch.pay_to_account) + '</div>' + who('A') + who('B') +
+        (b.unknown ? '<div class="muted small">ยังไม่ระบุคนจ่าย ' + money(b.unknown) + '</div>' : '') + '</div>';
+    }).join('') + '</div>' : '';
+    app.innerHTML = header('ยอดค้าง') + odHtml +
       '<div class="card">' + (summary || '<p class="muted">ไม่มียอดค้าง</p>') +
       (liveAmt > 0 ? '<a class="row between small plain" href="#settle" style="margin-top:8px"><span class="muted">+ ยอดจากรายการ PromptPay ในแอป (' + esc(n[liveDebtor]) + ' ต้องคืน)</span><span class="num">' + money(liveAmt) + ' ›</span></a>' : '') +
       (chLines ? '<div class="sep"></div>' + chLines : '') + '</div>' +
@@ -890,6 +904,13 @@
       };
     });
     $('#d_new').onclick = function () { location.hash = '#debtedit/new'; };
+    $$('[data-odpay]').forEach(function (b) {
+      b.onclick = function () {
+        var who = b.dataset.odpay, amt = Number(b.dataset.amt);
+        if (!confirm(n[who] + ' โอน ' + money(amt) + ' บาท เข้าบัญชีจ่ายบัตรแล้ว?')) return;
+        addSettle({ date: today(), from: who, to: 'card', amount: amt, kind: 'card_payment', cycle_or_ref: b.dataset.ref, note: '' }, 'บันทึกการโอนแล้ว');
+      };
+    });
     bindCopy();
   }
 
@@ -1240,7 +1261,8 @@
     app.innerHTML = header('บัตรเครดิต') +
       (tiles.length ? '<div class="row between"><h2>บัตรของเรา</h2><a href="#channels" class="small">จัดการบัตร ›</a></div><div class="cards hscroll">' + tiles.map(cardTile).join('') + '</div>' +
         '<p class="muted small">วงเงินคงเหลือคิดจากยอดที่บันทึกในแอปและยังไม่ถึงกำหนดจ่าย เป็นตัวเลขโดยประมาณ</p>' : '') +
-      '<div class="row"><button class="btn ghost small" id="pm">‹</button><div class="grow" style="text-align:center"><b>บิลรอบ ' + L.thMonth(S.dueYm) + '</b><div class="muted small">' + label + '</div></div><button class="btn ghost small" id="nm">›</button></div>' +
+      '<div class="row"><button class="btn ghost small" id="pm">‹</button><div class="grow" style="text-align:center"><b>บิลรอบ ' + L.thMonth(S.dueYm) + '</b><div class="muted small">' + label + ' · ปัดซ้าย-ขวาเพื่อเปลี่ยนเดือน</div></div><button class="btn ghost small" id="nm">›</button></div>' +
+      '<div id="mview" class="swipe">' +
       (Object.keys(byAcc).length ? '<div class="card"><h2 style="margin-top:0">สรุปยอดโอนเข้าบัญชีจ่ายบัตร</h2>' + Object.keys(byAcc).map(function (k) {
         var x = byAcc[k];
         return '<div style="margin:8px 0"><b>' + esc(k) + '</b><div class="row between"><span>' + esc(n.A) + ' โอนอีก</span><span class="num">' + money(x.a) + '</span></div>' +
@@ -1249,7 +1271,8 @@
       }).join('') + '</div>' : '<p class="muted">ไม่มีบิลบัตรในรอบนี้</p>') +
       bills.map(function (x) {
         var b = x.bill;
-        return '<div class="card"><div class="row between"><b>' + esc(chLabel(x.ch)) + '</b><span class="num">' + money(b.total) + '</span></div>' +
+        var late = b.due < today() && L.isCycle(label) && L.ymOfCycle(label) >= trackFrom() && b.leftA + b.leftB + b.unknown >= 0.01;
+        return '<div class="card"><div class="row between"><b>' + esc(chLabel(x.ch)) + (late ? ' <span class="pill warn">เลยกำหนด</span>' : '') + '</b><span class="num">' + money(b.total) + '</span></div>' +
           '<div class="muted small">ครบกำหนด ' + b.due + ' · ' + b.count + ' รายการ · โอนเข้า ' + esc(x.ch.pay_to_bank) + ' ' + esc(x.ch.pay_to_account) + '</div>' +
           '<div class="row between" style="margin-top:8px"><span>' + esc(n.A) + ': ' + money(b.a) + (b.paidA ? ' (โอนแล้ว ' + money(b.paidA) + ')' : '') + '</span>' +
           (b.leftA > 0 ? '<button class="btn small" data-pay="A" data-ref="' + esc(b.ref) + '" data-amt="' + b.leftA + '">' + esc(n.A) + ' โอนแล้ว</button>' : (b.a > 0 ? '<span class="pill a">ครบ</span>' : '')) + '</div>' +
@@ -1260,14 +1283,17 @@
           '<details class="billitems" data-ref="' + esc(b.ref) + '"' + (S.openBills[b.ref] ? ' open' : '') + '><summary>รายการในบิลนี้ (' + b.count + ') · ย้ายไปบิลอื่น</summary>' +
           '<p class="muted small">วันตัดรอบที่ตั้งไว้เป็นค่าประมาณ ถ้าบิลจริงตัดต่างไป กด ‹ หรือ › เพื่อย้ายรายการไปบิลก่อนหน้าหรือบิลถัดไป</p>' +
           '<div class="list">' + billItems(x.ch) + '</div></details></div>';
-      }).join('') +
+      }).join('') + '</div>' +
       (debts.length ? '<h2>ผ่อนกับบัตร/สินเชื่อ</h2>' + debts.map(function (d) {
         var st = L.debtStats(d, S.data.installments || []);
         return '<a class="card row between plain" href="#debt/' + esc(d.id) + '"><span>' + esc(d.name) + '<div class="muted small">เดือนละ ' + money(d.monthly_payment) +
           (d.total_installments ? ' · จ่ายแล้ว ' + st.count + '/' + esc(d.total_installments) + ' งวด' : '') + '</div></span><span class="num">คงเหลือ ' + money(st.remaining) + '</span></a>';
       }).join('') : '') + nav('due');
-    $('#pm').onclick = function () { S.dueYm = L.addMonths(S.dueYm, -1); render(); };
-    $('#nm').onclick = function () { S.dueYm = L.addMonths(S.dueYm, 1); render(); };
+    var dym = S.dueYm;
+    function setMonth(m) { S.swipeIn = m > dym ? 1 : m < dym ? -1 : 0; S.dueYm = m; render(); }
+    $('#pm').onclick = function () { setMonth(L.addMonths(dym, -1)); };
+    $('#nm').onclick = function () { setMonth(L.addMonths(dym, 1)); };
+    monthSwipe($('#mview'), dym, setMonth);
     $$('[data-pay]').forEach(function (b) {
       b.onclick = function () {
         var who = b.dataset.pay, amt = Number(b.dataset.amt);
