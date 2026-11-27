@@ -9,8 +9,8 @@
     { id: 'ivory', name: 'Ivory', sw: ['#faf6ef', '#6f4e37', '#ecdcc8'] },
     { id: 'beige', name: 'เบจ+ดำ', sw: ['#f3ede3', '#111111', '#8b5e3c'] },
     { id: 'espresso', name: 'Espresso', sw: ['#1c1714', '#d9c2a3', '#4a3b2f'] },
-    { id: 'pink', name: 'ชมพู', sw: ['#fff5f8', '#c9557f', '#fbe1ea'] },
-    { id: 'peach', name: 'พีช', sw: ['#fff7f2', '#c8643d', '#fde3d6'] }
+    { id: 'pink', name: 'ชมพู', sw: ['#FFE5EC', '#FF8FAB', '#FFC2D1'] },
+    { id: 'blue', name: 'ฟ้า', sw: ['#DAFAFA', '#93B9DD', '#C3EEFA'] }
   ];
   function applyTheme(id) {
     var t = THEMES.filter(function (x) { return x.id === id; })[0] || THEMES[0];

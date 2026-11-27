@@ -1,37 +1,41 @@
 :root, [data-theme="ivory"] {
   --bg: #faf6ef; --card: #fffdf9; --ink: #2b2118; --muted: #7a6a5b; --line: #e8dfd2;
-  --brand: #6f4e37; --brand-soft: #ecdcc8; --on-brand: #fff;
+  --brand: #6f4e37; --brand-soft: #ecdcc8; --on-brand: #fff; --brand-ink: #6f4e37;
   --a: #6f4e37; --a-soft: #ecdcc8; --b: #1f1f1f; --b-soft: #e7e2da;
   --warn: #9a5b13; --warn-soft: #f7e7c6; --bad: #b42318; --bad-soft: #fde4e1;
   --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
+  --brand-ink: var(--brand);
   color-scheme: light;
 }
 [data-theme="beige"] {
   --bg: #f3ede3; --card: #ffffff; --ink: #111111; --muted: #6b6257; --line: #e3d9ca;
-  --brand: #111111; --brand-soft: #e6dccd; --on-brand: #fff;
+  --brand: #111111; --brand-soft: #e6dccd; --on-brand: #fff; --brand-ink: #111111;
   --a: #111111; --a-soft: #e6dccd; --b: #8b5e3c; --b-soft: #efe2d3;
 }
 [data-theme="espresso"] {
   --bg: #1c1714; --card: #2a231e; --ink: #f3ece2; --muted: #b3a594; --line: #3a302a;
-  --brand: #d9c2a3; --brand-soft: #4a3b2f; --on-brand: #1c1714;
+  --brand: #d9c2a3; --brand-soft: #4a3b2f; --on-brand: #1c1714; --brand-ink: #e3cfb4;
   --a: #e3cfb4; --a-soft: #4a3b2f; --b: #f5f5f0; --b-soft: #3a332d;
   --warn: #f3b664; --warn-soft: #3d2e1a; --bad: #f28b82; --bad-soft: #3d1f1f;
   color-scheme: dark;
 }
 [data-theme="pink"] {
-  --bg: #fff5f8; --card: #ffffff; --ink: #3d2330; --muted: #8a6b78; --line: #f6dde6;
-  --brand: #c9557f; --brand-soft: #fbe1ea; --on-brand: #fff;
-  --a: #b8476f; --a-soft: #fbe1ea; --b: #6d5294; --b-soft: #ece4f5;
+  --bg: #FFE5EC; --card: #FFF8FA; --ink: #4a2a36; --muted: #93697a; --line: #FFC2D1;
+  --brand: #FF8FAB; --brand-soft: #FFC2D1; --on-brand: #4a1a2c; --brand-ink: #c2456c;
+  --a: #c2456c; --a-soft: #FFD3DE; --b: #6d5294; --b-soft: #EDE4F7;
+  --warn: #9a5b13; --warn-soft: #FFF1D6;
 }
-[data-theme="peach"] {
-  --bg: #fff7f2; --card: #ffffff; --ink: #3b2a22; --muted: #8c7365; --line: #f6e2d6;
-  --brand: #c8643d; --brand-soft: #fde3d6; --on-brand: #fff;
-  --a: #b8582f; --a-soft: #fde3d6; --b: #3f7a73; --b-soft: #dcefec;
+[data-theme="blue"] {
+  --bg: #DAFAFA; --card: #F7FEFE; --ink: #1f3a4d; --muted: #5f7d8f; --line: #C3EEFA;
+  --brand: #93B9DD; --brand-soft: #C3EEFA; --on-brand: #1f3a4d; --brand-ink: #3f6f9e;
+  --a: #3f6f9e; --a-soft: #CFE6F5; --b: #c2456c; --b-soft: #FFE5EC;
+  --warn: #8a5a12; --warn-soft: #FFF3D9;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--ink);
   font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Sukhumvit Set", sans-serif; }
 button, input, select, textarea { font: inherit; color: inherit; }
+a { color: var(--brand-ink); }
 #app { max-width: 560px; margin: 0 auto; min-height: 100vh; padding: calc(12px + var(--safe-t)) 14px calc(96px + var(--safe-b)); }
 h1 { font-size: 22px; margin: 6px 0 12px; }
 h2 { font-size: 17px; margin: 18px 0 8px; }
@@ -48,9 +52,9 @@ h2 { font-size: 17px; margin: 18px 0 8px; }
 .pill.warn { background: var(--warn-soft); color: var(--warn); }
 .pill.a { background: var(--a-soft); color: var(--a); }
 .pill.b { background: var(--b-soft); color: var(--b); }
-.up { color: var(--bad); } .down { color: var(--brand); }
+.up { color: var(--bad); } .down { color: var(--brand-ink); }
 .btn { border: 0; border-radius: 12px; padding: 12px 16px; background: var(--brand); color: var(--on-brand); font-weight: 600; width: 100%; cursor: pointer; }
-.btn.ghost { background: transparent; color: var(--brand); border: 1px solid var(--line); }
+.btn.ghost { background: transparent; color: var(--brand-ink); border: 1px solid var(--line); }
 .btn.small { width: auto; padding: 8px 12px; font-size: 14px; }
 .btn.danger { background: var(--bad); color: var(--card); }
 .btn:disabled { opacity: .5; }
@@ -78,7 +82,7 @@ nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card
   display: flex; justify-content: space-around; padding: 6px 4px calc(6px + var(--safe-b)); z-index: 5; }
 nav.tabs a { flex: 1; text-align: center; font-size: 11px; color: var(--muted); text-decoration: none; padding: 4px 0; }
 nav.tabs a b { display: block; font-size: 20px; line-height: 1.2; font-weight: 400; }
-nav.tabs a.on { color: var(--brand); font-weight: 600; }
+nav.tabs a.on { color: var(--brand-ink); font-weight: 600; }
 nav.tabs a.add b { background: var(--brand); color: var(--on-brand); width: 44px; height: 44px; line-height: 44px; border-radius: 50%; margin: -14px auto 0; font-size: 26px; }
 .pinpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; max-width: 300px; margin: 20px auto; }
 .pinpad button { height: 64px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); font-size: 24px; }
