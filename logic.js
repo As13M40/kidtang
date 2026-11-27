@@ -34,8 +34,26 @@
   }
 
   /** The payer carries the whole amount: A -> 100% A, B -> 0% A. null when no payer yet. */
+  /** Cards: whoever swiped pays the whole bill line (A -> 100% A, B -> 0% A). null when no payer yet. */
   function shareA(t) { return t.paid_by === 'A' ? 100 : t.paid_by === 'B' ? 0 : null; }
   function hasPayer(t) { return shareA(t) !== null; }
+  /** Non-card: A's share in %, from split_a_pct (set by the "pay back" amount); payer carries all when it is blank. */
+  function splitA(t) {
+    if (!hasPayer(t)) return null;
+    var p = t.split_a_pct;
+    return p === '' || p === null || p === undefined || isNaN(Number(p)) ? shareA(t) : Number(p);
+  }
+  /** How much the other person owes the payer for one item (2 decimals). */
+  function repayOf(t) {
+    var pa = splitA(t), amt = Number(t.amount) || 0;
+    if (pa === null) return 0;
+    return r2(t.paid_by === 'A' ? amt * (100 - pa) / 100 : amt * pa / 100);
+  }
+  /** split_a_pct that encodes "the other person pays back `repay`" for an item of `amount` paid by `payer`. */
+  function splitFromRepay(payer, amount, repay) {
+    if (!(amount > 0)) return payer === 'A' ? 100 : 0;
+    return payer === 'A' ? (amount - repay) / amount * 100 : repay / amount * 100;
+  }
 
   /** Dashboard numbers for one calendar month (by spend date, like Summary_Monthly). */
   function monthSummary(txs, ymStr, chById) {
@@ -61,8 +79,8 @@
       var ch = chById[t.channel_id];
       if (!ch || ch.settle_rule === 'card_split') return;
       if (!hasPayer(t)) { skipped++; return; }
-      var amt = Number(t.amount), aShare = amt * shareA(t) / 100, bShare = amt - aShare;
-      if (t.paid_by === 'B') aOwesB += aShare; else aOwesB -= bShare;
+      var back = repayOf(t);
+      if (t.paid_by === 'B') aOwesB += back; else aOwesB -= back;
     });
     (settlements || []).forEach(function (s) {
       if (s.kind !== 'repay') return;
@@ -106,7 +124,7 @@
   }
 
   var api = { MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, thMonth: thMonth, isCard: isCard,
-    billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
+    billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, splitA: splitA, repayOf: repayOf, splitFromRepay: splitFromRepay, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
     dueRecurring: dueRecurring, nextMonthly: nextMonthly };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KTLogic = api;
 })(typeof window !== 'undefined' ? window : this);

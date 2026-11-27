@@ -20,7 +20,7 @@ assert.strictEqual(L.dueDate(uob, 'Feb-28'), '2028-02-29');
 assert.strictEqual(L.dueDate(uob, 'Feb-27'), '2027-02-28');
 assert.strictEqual(L.dueDate(uob, 'Dec-26'), '2026-12-31');
 
-// who owes whom (non-card only): the payer carries the whole amount, so only repayments move it
+// who owes whom (non-card only): split_a_pct encodes the pay-back amount
 const txs = [
   { date: '2026-11-01', amount: 100, channel_id: 'ch_promptpay', paid_by: 'A', split_a_pct: 50 }, // B owes A 50
   { date: '2026-11-02', amount: 300, channel_id: 'ch_promptpay', paid_by: 'B', split_a_pct: 100 }, // A owes B 300
@@ -28,9 +28,9 @@ const txs = [
   { date: '2026-11-04', amount: 80, channel_id: 'ch_promptpay', paid_by: '', split_a_pct: '' }, // not filled: skipped
 ];
 let o = L.owe(txs, chById, []);
-assert.deepStrictEqual(o, { aOwesB: 0, skipped: 1 });
+assert.deepStrictEqual(o, { aOwesB: 250, skipped: 1 });
 o = L.owe(txs, chById, [{ kind: 'repay', from: 'A', to: 'B', amount: 200 }]);
-assert.strictEqual(o.aOwesB, -200);
+assert.strictEqual(o.aOwesB, 50);
 
 // card bill shares
 const bill = L.cardBill(txs.concat([{ amount: 1, channel_id: 'ch_uob_one', billing_cycle: 'Dec-26', split_a_pct: '' }]), uob, 'Dec-26',
@@ -53,3 +53,13 @@ assert.strictEqual(L.nextMonthly('2026-01-31', 31), '2026-02-28');
 assert.strictEqual(L.nextMonthly('2026-12-05', 5), '2027-01-05');
 assert.strictEqual(L.dueRecurring([{ next_date: '2026-11-27', active: true }, { next_date: '2026-12-01', active: true }], '2026-11-27').length, 1);
 console.log('logic tests passed');
+
+// pay-back amount round-trips through split_a_pct
+for (const [payer, amt, back] of [['A', 500, 250], ['B', 333, 100], ['A', 1234.56, 0.01], ['B', 77.7, 77.7], ['A', 10, 0]]) {
+  const t = { paid_by: payer, amount: amt, split_a_pct: L.splitFromRepay(payer, amt, back) };
+  assert.strictEqual(L.repayOf(t), back, payer + ' ' + amt + ' ' + back);
+}
+assert.strictEqual(L.repayOf({ paid_by: 'A', amount: 500, split_a_pct: '' }), 0);
+o = L.owe([{ amount: 500, channel_id: 'ch_promptpay', paid_by: 'A', split_a_pct: L.splitFromRepay('A', 500, 200) }], chById, []);
+assert.strictEqual(o.aOwesB, -200); // B owes A 200
+console.log('repay tests passed');

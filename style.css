@@ -114,8 +114,8 @@ nav.tabs a.add b { background: var(--brand); color: var(--on-brand); width: 44px
 
 /* in-app calculator keypad: replaces the phone keyboard for the amount box */
 .keypad { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: var(--bg); border-top: 1px solid var(--line);
-  padding: 8px 10px calc(10px + var(--safe-b)); transform: translateY(105%); transition: transform .2s ease-out; box-shadow: 0 -6px 20px rgba(0,0,0,.08); }
-.keypad.open { transform: none; }
+  padding: 8px 10px calc(10px + var(--safe-b)); transform: translateY(105%); visibility: hidden; transition: transform .2s ease-out, visibility 0s linear .2s; box-shadow: 0 -6px 20px rgba(0,0,0,.08); }
+.keypad.open { transform: none; visibility: visible; transition: transform .2s ease-out, visibility 0s; }
 .kp-pv { text-align: right; min-height: 18px; font-size: 13px; color: var(--muted); padding: 0 4px 6px; }
 .kp-pv.err { color: var(--bad); }
 .kp-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; max-width: 520px; margin: 0 auto; }
