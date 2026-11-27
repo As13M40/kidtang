@@ -236,6 +236,7 @@
     if (page === 'due') return renderDue(app);
     if (page === 'settle') return renderSettle(app);
     if (page === 'settings') return renderSettings(app);
+    if (page === 'history') return renderHistory(app);
     return renderHome(app);
   }
 
@@ -506,7 +507,7 @@
     if (S.listQuery) { var q = S.listQuery.toLowerCase(); rows = rows.filter(function (t) { return String(t.description).toLowerCase().indexOf(q) >= 0; }); }
     rows.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
     var shown = rows.slice(0, 300), lastDay = '';
-    app.innerHTML = header('รายการ') +
+    app.innerHTML = header('รายการ', '<span class="row" style="gap:14px"><a href="#history" class="muted">↺ ประวัติ</a><a href="#settings" class="muted" aria-label="ตั้งค่า">⚙︎ ตั้งค่า</a></span>') +
       '<div class="seg"><button data-f="all" class="' + (S.listFilter === 'all' ? 'on' : '') + '">' + L.thMonth(S.month) + '</button>' +
       '<button data-f="unfilled" class="' + (S.listFilter === 'unfilled' ? 'on' : '') + '">ยังไม่ระบุคนจ่ายเงิน</button></div>' +
       (S.listFilter === 'all' ? '<div class="row" style="margin-top:8px"><button class="btn ghost small" id="pm">‹ เดือนก่อน</button><span class="grow"></span><button class="btn ghost small" id="nm">เดือนถัดไป ›</button></div>' : '') +
@@ -523,6 +524,71 @@
     if ($('#pm')) { $('#pm').onclick = function () { S.month = L.addMonths(S.month, -1); render(); }; $('#nm').onclick = function () { S.month = L.addMonths(S.month, 1); render(); }; }
     $('#q').oninput = function () { S.listQuery = this.value; clearTimeout(renderList._t); renderList._t = setTimeout(function () { render(); var q = $('#q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 300); };
     $$('.item').forEach(function (el) { el.onclick = function () { location.hash = '#edit/' + el.dataset.id; }; });
+  }
+
+  // ---- edit history (who added / edited / deleted what). "Who" = the person this device is set to.
+  var H_VERB = { add: 'เพิ่ม', edit: 'แก้ไข', 'delete': 'ลบ', stop: 'หยุด' };
+  var H_ENT = { tx: 'รายการ', settle: 'การโอน', rec: 'รายการประจำ' };
+  var H_FIELD = { date: 'วันที่', description: 'ชื่อรายการ', amount: 'จำนวนเงิน', category_id: 'หมวดหมู่', channel_id: 'จ่ายผ่าน',
+    paid_by: 'คนจ่ายเงิน', repay: 'ยอดจ่ายคืน', note: 'โน้ต', bucket_id: 'กลุ่ม', receipt_url: 'ใบเสร็จ' };
+  var OP_H = { tx_add: ['add', 'tx'], tx_update: ['edit', 'tx'], tx_delete: ['delete', 'tx'], settle_add: ['add', 'settle'], rec_add: ['add', 'rec'], rec_stop: ['stop', 'rec'] };
+
+  function histVal(f, v) {
+    if (v === '' || v === null || v === undefined) return '(ว่าง)';
+    if (f === 'amount' || f === 'repay') return money(v);
+    if (f === 'paid_by') return names()[v] || v;
+    if (f === 'category_id') { var c = catById()[v]; return c ? c.name : v; }
+    if (f === 'channel_id') { var ch = chById()[v]; return ch ? chLabel(ch) : v; }
+    if (f === 'date') return String(v).slice(0, 10);
+    return v;
+  }
+
+  function histRows() {
+    var byId = {}; txs().forEach(function (t) { byId[t.id] = t; });
+    var rec = {}; (S.data.recurring || []).forEach(function (r) { rec[r.id] = r; });
+    // ops still waiting to be sent show on top
+    var pending = S.queue.filter(function (op) { return OP_H[op.op]; }).map(function (op) {
+      var d = op.data || {}, src = op.op.indexOf('rec') === 0 ? rec[op.id] : byId[op.id];
+      var t = Object.assign({}, src || {}, d);
+      var sum = op.op === 'settle_add' ? (d.kind === 'repay' ? 'โอนคืน ' : 'จ่ายบัตร ' + (d.cycle_or_ref || '') + ' ') + money(d.amount)
+        : (t.description || '') + ' ' + money(t.amount);
+      return { by: op.by, action: OP_H[op.op][0], entity: OP_H[op.op][1], entity_id: op.id, summary: sum,
+        changes: op.op === 'settle_add' ? { from: [null, d.from], to: [null, d.to] } : null, at: '', pending: true };
+    }).reverse();
+    return pending.concat(S.data.history || []);
+  }
+
+  function renderHistory(app) {
+    var n = names(), live = {}; txs().forEach(function (t) { live[t.id] = true; });
+    var f = S.histWho || 'all';
+    var rows = histRows().filter(function (h) { return f === 'all' || h.by === f; });
+    var lastDay = '';
+    app.innerHTML = header('ประวัติการแก้ไข', '<a href="#list" class="muted">‹ กลับ</a>') +
+      '<div class="seg"><button data-w="all" class="' + (f === 'all' ? 'on' : '') + '">ทั้งหมด</button>' +
+      '<button data-w="A" class="' + (f === 'A' ? 'on' : '') + '">' + esc(n.A) + '</button>' +
+      '<button data-w="B" class="' + (f === 'B' ? 'on' : '') + '">' + esc(n.B) + '</button></div>' +
+      '<p class="muted small">แสดง 300 ครั้งล่าสุด (ทั้งหมดอยู่ในแท็บ History ของ Sheet) · ชื่อคนทำมาจากเครื่องที่ใช้บันทึก</p>' +
+      '<div class="card list hist">' + (rows.length ? rows.map(function (h) {
+        var day = h.pending ? 'รอส่งเข้า Sheet' : String(h.at).slice(0, 10);
+        var dl = day !== lastDay ? '<div class="daylabel">' + esc(day) + '</div>' : ''; lastDay = day;
+        var who = h.by === 'A' || h.by === 'B' ? '<span class="pill ' + h.by.toLowerCase() + '">' + esc(n[h.by]) + '</span>' : '<span class="pill">ไม่ทราบ</span>';
+        var verb = h.entity === 'settle' ? 'บันทึก' : (H_VERB[h.action] || h.action), ent = H_ENT[h.entity] === undefined ? h.entity : H_ENT[h.entity];
+        var ch = h.changes || {}, lines = '';
+        if (h.entity === 'settle') {
+          if (ch.from && ch.to) lines = '<div class="muted small">' + esc(n[ch.from[1]] || ch.from[1]) + ' → ' + esc(ch.to[1] === 'card' ? 'บัตร' : (n[ch.to[1]] || ch.to[1])) + '</div>';
+        } else {
+          lines = Object.keys(ch).map(function (k) {
+            return '<div class="chg small"><span class="muted">' + esc(H_FIELD[k] || k) + '</span> <s>' + esc(histVal(k, ch[k][0])) + '</s> → <b>' + esc(histVal(k, ch[k][1])) + '</b></div>';
+          }).join('');
+        }
+        var open = h.entity === 'tx' && h.action !== 'delete' && live[h.entity_id];
+        return dl + '<div class="item hitem act-' + esc(h.action) + '"' + (open ? ' data-open="' + esc(h.entity_id) + '"' : '') + '>' +
+          '<div class="grow"><div>' + who + ' <b class="hverb">' + esc(verb) + '</b>' + esc(ent || '') + (h.pending ? ' <span class="pill">รอส่ง</span>' : '') + '</div>' +
+          '<div>' + esc(h.summary) + '</div>' + lines + '</div>' +
+          '<div class="muted small">' + esc(h.pending ? '' : String(h.at).slice(11, 16)) + '</div></div>';
+      }).join('') : '<p class="muted">ยังไม่มีประวัติ (เริ่มบันทึกหลังอัปเดต Apps Script)</p>') + '</div>' + nav('list');
+    $$('.seg button[data-w]').forEach(function (b) { b.onclick = function () { S.histWho = b.dataset.w; render(); }; });
+    $$('[data-open]').forEach(function (el) { el.onclick = function () { location.hash = '#edit/' + el.dataset.open; }; });
   }
 
   // ---- add / edit form with calculator amount
@@ -753,6 +819,7 @@
       }).join('') + '</div></div>' +
       '<div class="card"><div class="row between"><span>เครื่องนี้เป็นของ</span><b>' + esc(n[S.cfg.me]) + ' (' + S.cfg.me + ')</b></div>' +
       '<div class="row between"><span>รอส่งเข้า Sheet</span><b>' + S.queue.length + '</b></div>' +
+      '<div class="row between"><span>ใครเพิ่ม/แก้/ลบอะไร</span><a href="#history">ดูประวัติการแก้ไข ›</a></div>' +
       '<p></p><button class="btn ghost" id="sync">ซิงก์ตอนนี้</button></div>' +
       '<h2>รายการประจำ</h2><div class="card list">' + (rec.length ? rec.map(function (r) {
         return '<div class="item"><div class="grow">' + esc(r.description) + '<div class="muted small">ทุกวันที่ ' + esc(r.day_of_month) + ' · ' + esc(chLabel(chs[r.channel_id])) + ' · ครั้งถัดไป ' + esc(r.next_date) + '</div></div>' +

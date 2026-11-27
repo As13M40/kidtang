@@ -16,6 +16,10 @@ var RESET_GAP_SEC = 60;
 var RESET_PER_HOUR = 3;
 var RESET_PER_DAY = 5;
 
+var HISTORY_SHEET = 'History';
+var HISTORY_HEAD = ['id', 'at', 'by', 'action', 'entity', 'entity_id', 'summary', 'changes'];
+var HISTORY_SEND = 300; // newest entries sent to the app on bootstrap
+
 var TX_FIELDS = ['date', 'description', 'amount', 'category_id', 'channel_id', 'paid_by', 'split_a_pct',
   'billing_cycle', 'bucket_id', 'note', 'receipt_url', 'amount_expr'];
 
@@ -278,6 +282,17 @@ function findRow_(name, id) {
   return -1;
 }
 
+function rowObj_(name, id) {
+  var row = findRow_(name, id);
+  if (row < 0) return null;
+  var sh = ss_().getSheetByName(name);
+  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  var v = sh.getRange(row, 1, 1, head.length).getValues()[0];
+  var o = {};
+  head.forEach(function (h, i) { o[h] = cell_(v[i]); });
+  return o;
+}
+
 function updateRow_(name, id, obj) {
   var row = findRow_(name, id);
   if (row < 0) return false;
@@ -320,8 +335,65 @@ function bootstrap_() {
     settlements: table_('Settlements'),
     recurring: table_('Recurring'),
     debts: table_('Debts'),
-    installments: table_('Installments')
+    installments: table_('Installments'),
+    history: recentHistory_(HISTORY_SEND)
   };
+}
+
+// ---------------------------------------------------------------- edit history (who added / edited / deleted what)
+
+function historySheet_() {
+  var ss = ss_();
+  var sh = ss.getSheetByName(HISTORY_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(HISTORY_SHEET);
+    sh.getRange(1, 1, 1, HISTORY_HEAD.length).setValues([HISTORY_HEAD]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+/** by = A/B as chosen on the device (the PIN is shared, so this is the device's "I am" setting). */
+function history_(by, action, entity, entityId, summary, changes) {
+  historySheet_().appendRow([
+    'h_' + Utilities.getUuid().slice(0, 12), now_(), by || '', action, entity, entityId,
+    summary || '', changes ? JSON.stringify(changes) : ''
+  ]);
+}
+
+function recentHistory_(n) {
+  var sh = ss_().getSheetByName(HISTORY_SHEET);
+  if (!sh) return [];
+  var last = sh.getLastRow();
+  if (last < 2) return [];
+  var from = Math.max(2, last - n + 1);
+  var v = sh.getRange(from, 1, last - from + 1, HISTORY_HEAD.length).getValues();
+  return v.filter(function (r) { return r[0] !== ''; }).map(function (r) {
+    var o = {};
+    HISTORY_HEAD.forEach(function (h, i) { o[h] = r[i] instanceof Date ? Utilities.formatDate(r[i], TZ, "yyyy-MM-dd'T'HH:mm:ss") : r[i]; });
+    if (o.changes) { try { o.changes = JSON.parse(o.changes); } catch (e) { o.changes = null; } }
+    return o;
+  }).reverse();
+}
+
+function txSummary_(t) {
+  return String(t.description || '') + ' ' + Number(t.amount || 0).toFixed(2);
+}
+
+/** Amount the other person pays back (same rule as logic.js repayOf). */
+function repayOf_(t) {
+  var amt = Number(t.amount) || 0, pa = Number(t.split_a_pct);
+  if (t.paid_by !== 'A' && t.paid_by !== 'B') return 0;
+  if (t.split_a_pct === '' || t.split_a_pct === null || t.split_a_pct === undefined || !isFinite(pa)) pa = t.paid_by === 'A' ? 100 : 0;
+  var v = t.paid_by === 'A' ? amt * (100 - pa) / 100 : amt * pa / 100;
+  return Math.round(v * 100) / 100;
+}
+
+function sameVal_(a, b) {
+  if (a === b) return true;
+  var na = Number(a), nb = Number(b);
+  if (a !== '' && b !== '' && a !== null && b !== null && isFinite(na) && isFinite(nb)) return na === nb;
+  return String(a === undefined || a === null ? '' : a) === String(b === undefined || b === null ? '' : b);
 }
 
 function batch_(ops) {
@@ -356,9 +428,12 @@ function applyOp_(op, channels) {
       row.date = toDate_(d.date);
       row.billing_cycle = billingCycle_(d.date, ch.kind === 'credit_card' || ch.kind === 'cash_card' ? ch : null);
       appendRow_('Transactions', row);
+      history_(op.by, 'add', 'tx', op.id, txSummary_(row), null);
       return false;
     }
     case 'tx_update': {
+      var before = rowObj_('Transactions', op.id);
+      if (!before) throw new Error('not_found');
       var upd = { updated_at: now_() };
       TX_FIELDS.forEach(function (f) { if (d[f] !== undefined) upd[f] = d[f]; });
       if (upd.date) {
@@ -366,16 +441,32 @@ function applyOp_(op, channels) {
         upd.billing_cycle = billingCycle_(upd.date, chn && (chn.kind === 'credit_card' || chn.kind === 'cash_card') ? chn : null);
         upd.date = toDate_(upd.date);
       }
+      var after = Object.assign({}, before, d);
+      var diff = {};
+      TX_FIELDS.forEach(function (f) {
+        if (f === 'billing_cycle' || f === 'amount_expr' || f === 'split_a_pct' || d[f] === undefined) return;
+        if (!sameVal_(before[f], d[f])) diff[f] = [before[f], d[f]];
+      });
+      var rb = repayOf_(before), ra = repayOf_(after);
+      if (!sameVal_(rb, ra)) diff.repay = [rb, ra];
       if (!updateRow_('Transactions', op.id, upd)) throw new Error('not_found');
+      if (Object.keys(diff).length) history_(op.by, 'edit', 'tx', op.id, txSummary_(after), diff);
       return false;
     }
-    case 'tx_delete':
-      if (!updateRow_('Transactions', op.id, { deleted_at: now_() })) throw new Error('not_found');
+    case 'tx_delete': {
+      var gone = rowObj_('Transactions', op.id);
+      if (!gone) throw new Error('not_found');
+      if (gone.deleted_at) return true;
+      updateRow_('Transactions', op.id, { deleted_at: now_() });
+      history_(op.by, 'delete', 'tx', op.id, txSummary_(gone), null);
       return false;
+    }
     case 'settle_add': {
       if (findRow_('Settlements', op.id) > 0) return true;
       appendRow_('Settlements', { id: op.id, date: toDate_(d.date), from: d.from, to: d.to, amount: Number(d.amount),
         kind: d.kind, cycle_or_ref: d.cycle_or_ref || '', note: d.note || '', created_at: now_() });
+      history_(op.by, 'add', 'settle', op.id, (d.kind === 'repay' ? 'โอนคืน ' : 'จ่ายบัตร ' + (d.cycle_or_ref || '') + ' ')
+        + Number(d.amount).toFixed(2), { from: [null, d.from], to: [null, d.to] });
       return false;
     }
     case 'rec_add': {
@@ -384,14 +475,19 @@ function applyOp_(op, channels) {
         channel_id: d.channel_id, paid_by: d.paid_by || '', split_a_pct: d.split_a_pct === undefined ? '' : d.split_a_pct,
         bucket_id: d.bucket_id || '', day_of_month: Number(d.day_of_month), next_date: toDate_(d.next_date),
         remind_days_before: Number(d.remind_days_before || 3), active: true });
+      history_(op.by, 'add', 'rec', op.id, txSummary_(d), null);
       return false;
     }
     case 'rec_set_next':
       if (!updateRow_('Recurring', op.id, { next_date: toDate_(d.next_date) })) throw new Error('not_found');
       return false;
-    case 'rec_stop':
-      if (!updateRow_('Recurring', op.id, { active: false })) throw new Error('not_found');
+    case 'rec_stop': {
+      var rc = rowObj_('Recurring', op.id);
+      if (!rc) throw new Error('not_found');
+      updateRow_('Recurring', op.id, { active: false });
+      history_(op.by, 'stop', 'rec', op.id, txSummary_(rc), null);
       return false;
+    }
     default: throw new Error('unknown_op');
   }
 }
