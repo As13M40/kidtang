@@ -129,7 +129,7 @@ nav.tabs a.add b { background: var(--brand); color: var(--on-brand); width: 44px
 .kp-grid button:active { filter: brightness(.92); }
 .kp-grid button.o { background: var(--brand-soft); color: var(--brand-ink); font-weight: 600; }
 .kp-grid button.f { font-size: 16px; color: var(--muted); }
-.kp-grid button.eq { grid-column: span 3; background: var(--brand); color: var(--on-brand); border-color: var(--brand); font-weight: 700; }
+.kp-grid button.eq { grid-column: span 4; background: var(--brand); color: var(--on-brand); border-color: var(--brand); font-weight: 700; }
 body.kp-open { padding-bottom: 360px; }
 #mview { will-change: transform; }
 body.kp-open .toast { bottom: auto; top: calc(16px + var(--safe-t)); }
@@ -248,3 +248,4 @@ details > summary { cursor: pointer; color: var(--brand-ink); font-size: 14px; p
 .list .item.static { cursor: default; align-items: center; }
 .card.overdue { border-color: var(--warn); }
 .odbill + .odbill { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.kp-grid button.eq.done { font-size: 18px; letter-spacing: .5px; }

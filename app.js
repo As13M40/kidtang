@@ -1065,7 +1065,7 @@
           var cls = /[0-9.]/.test(k) ? 'd' : k === 'C' || k === '⌫' ? 'f' : 'o';
           return '<button type="button" class="' + cls + '" data-k="' + k + '">' + k + '</button>';
         }).join('');
-      }).join('') + '<button type="button" class="f" data-k="done">ok</button><button type="button" class="eq" data-k="=">=</button></div></div>';
+      }).join('') + '<button type="button" class="eq" data-k="=">=</button></div></div>';
 
     var paidBy = v.paid_by || '';
     var amt = $('#amt'), rp = $('#rp'), lastExpr = v.amount_expr || '', cur = amt;
@@ -1099,11 +1099,19 @@
         } catch (e) { /* keep the text, preview shows the error */ }
       }
       previewBox(el);
+      // after a good "=" the key turns into "done"; any other key turns it back
+      setDone((el === amt ? $('#pv') : $('#rpv')).className.indexOf('err') < 0);
+    }
+    function setDone(on) {
+      var b = $('#kp [data-k="="]');
+      if (!b) return;
+      b.classList.toggle('done', on); b.textContent = on ? 'done' : '=';
+      b.setAttribute('aria-label', on ? 'เสร็จ ปิดแป้น' : 'เท่ากับ');
     }
     [amt, rp].forEach(function (el) {
-      el.oninput = function () { if (el.value.indexOf('=') >= 0) equals(el); else previewBox(el); };
+      el.oninput = function () { if (el.value.indexOf('=') >= 0) equals(el); else { setDone(false); previewBox(el); } };
       el.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); equals(el); } };
-      el.addEventListener('focus', function () { cur = el; previewBox(el); kpShow(true); });
+      el.addEventListener('focus', function () { cur = el; setDone(false); previewBox(el); kpShow(true); });
       el.addEventListener('blur', function () { kpShow(false); });
     });
     preview(); previewBox(rp);
@@ -1119,8 +1127,11 @@
         var el = cur, k = b.dataset.k, v0 = el.value;
         var s = el.selectionStart === null ? v0.length : el.selectionStart, e = el.selectionEnd === null ? s : el.selectionEnd;
         if (document.activeElement !== el) { el.focus(); s = e = v0.length; }
-        if (k === 'done') { equals(el); el.blur(); return; }
-        if (k === '=') { equals(el); return; }
+        if (k === '=') {
+          if (b.classList.contains('done')) { setDone(false); el.blur(); return; }
+          equals(el); return;
+        }
+        setDone(false);
         if (k === 'C') { el.value = ''; s = 0; }
         else if (k === '⌫') {
           if (s !== e) { el.value = v0.slice(0, s) + v0.slice(e); }
