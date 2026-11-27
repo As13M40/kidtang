@@ -278,8 +278,15 @@
     return renderHome(app);
   }
 
+  var SVG = function (body) { return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + '</svg>'; };
+  var ICON_CARD = SVG('<rect x="2.5" y="5" width="19" height="14" rx="2.6"/><path d="M2.5 8.6h19M2.5 11h19M5.4 14.4h4M5.4 16.6h5.6"/><circle cx="15.3" cy="15.4" r="2"/><circle cx="17.9" cy="15.4" r="2"/>');
+  var ICON_PP = SVG('<path d="M9.2 7.2 8 3.9M14.8 7.2 16 3.9"/><circle cx="7.8" cy="3.4" r="1.1" fill="currentColor"/><circle cx="16.2" cy="3.4" r="1.1" fill="currentColor"/>' +
+    '<rect x="4.2" y="7.2" width="15.6" height="11.6" rx="4.6"/><path d="M7 20.8h3.2M13.8 20.8h3.2"/><circle cx="4.4" cy="7.6" r="1.9" fill="currentColor" stroke="none"/>' +
+    '<text x="12" y="15.3" text-anchor="middle" font-size="6.2" font-weight="800" font-family="system-ui,sans-serif" fill="currentColor" stroke="none">Pay</text>');
+  var ICON_OWE = SVG('<circle cx="13.6" cy="13.2" r="6.6"/><path d="M11.8 3.6h3.6M13.6 3.6v3M18.6 7.4l1.4-1.4M13.6 9.8v3.4h2.6"/>' +
+    '<path d="M6 13.4 2.2 20.1h7.6z" fill="var(--card)"/><path d="M6 15.9v1.6"/><circle cx="6" cy="18.8" r=".35" fill="currentColor"/>');
   function nav(on) {
-    var items = [['home', '⌂', 'ภาพรวม'], ['list', '☰', 'รายการ'], ['add', '+', 'บันทึก'], ['due', '◷', 'บัตรเครดิต'], ['settle', '⇄', 'PromptPay'], ['owe', '฿', 'ยอดค้าง']];
+    var items = [['home', '⌂', 'ภาพรวม'], ['list', '☰', 'รายการ'], ['add', '+', 'บันทึก'], ['due', ICON_CARD, 'บัตรเครดิต'], ['settle', ICON_PP, 'PromptPay'], ['owe', ICON_OWE, 'ยอดค้าง']];
     return '<nav class="tabs">' + items.map(function (i) {
       return '<a href="#' + i[0] + '" class="' + (on === i[0] ? 'on ' : '') + (i[0] === 'add' ? 'add' : '') + '"><b>' + i[1] + '</b>' + i[2] + '</a>';
     }).join('') + '</nav>';
@@ -638,13 +645,23 @@
   // ---- payment channels (cards, PromptPay, bank transfer ...)
   var CH_KIND = { credit_card: 'บัตรเครดิต', cash_card: 'บัตรกดเงินสด', promptpay: 'PromptPay', bank_transfer: 'โอนบัญชี', cash: 'เงินสด', other: 'อื่นๆ' };
   var CARD_COLORS = ['#1d3557', '#9b2226', '#2d6a4f', '#5a189a', '#8a6d1d', '#222222', '#0f766e', '#c2456c'];
+  // card looks drawn in CSS (stored in the channel's colour field as 'd:<id>')
+  var CARD_DESIGNS = {
+    premier: { name: 'UOB Premier', brand: 'UOB', prod: 'PREMIER' },
+    one: { name: 'UOB ONE', brand: 'UOB', prod: 'ONE' },
+    simple: { name: 'UOB SIMPLE', brand: 'UOB', prod: 'SIMPLE' },
+    cashplus: { name: 'UOB Cash Plus', brand: 'UOB', prod: 'CASH<i></i>PLUS' },
+    ktc: { name: 'KTC Visa Platinum', brand: 'KTC', prod: 'VISA<small>Platinum</small>' }
+  };
+  function designOf(c) { var m = /^d:(\w+)$/.exec(String(c.color || '')); return m && CARD_DESIGNS[m[1]] ? m[1] : null; }
+  function brandHtml(b) { return b === 'UOB' ? '<span class="cc-bars"></span><span class="holo">UOB</span>' : '<span class="cc-ktc">' + b + '</span>'; }
   var TH_S = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
   function cardKind(k) { return k === 'credit_card' || k === 'cash_card'; }
   function bySort(a, b) { return (Number(a.sort_order) || 999) - (Number(b.sort_order) || 999); }
   function isActive(c) { return c.active !== false && c.active !== 'FALSE'; }
   function shortDate(iso) { return iso ? Number(iso.slice(8, 10)) + ' ' + TH_S[Number(iso.slice(5, 7)) - 1] : '-'; }
   function cardColor(c) {
-    if (c.color) return c.color;
+    if (c.color && String(c.color).charAt(0) === '#') return c.color;
     var k = String(c.limit_group || c.name || ''), h = 0;
     for (var i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) >>> 0;
     return CARD_COLORS[h % CARD_COLORS.length];
@@ -653,19 +670,22 @@
     var ymNow = t.slice(0, 7), d = L.dueDate(c, L.labelOfYm(ymNow));
     return d >= t ? d : L.dueDate(c, L.labelOfYm(L.addMonths(ymNow, 1)));
   }
-  function cardTile(c) {
+  function cardTile(c, still) {
     var t = today(), u = L.cardUsage(txs(), S.data.channels || [], c, t), cut = L.nextCut(c, t);
     var shared = u.members.filter(function (x) { return x.id !== c.id; }).map(function (x) { return x.name; });
     var pct = u.limit ? Math.max(0, Math.min(100, u.used / u.limit * 100)) : 0;
-    return '<a class="ccard" href="#channel/' + esc(c.id) + '" style="--cc:' + esc(cardColor(c)) + '">' +
-      '<div class="row between"><b class="cc-name">' + esc(c.name) + '</b><span class="cc-chip"></span></div>' +
-      '<div class="cc-num">•••• ' + esc(c.last4 || '····') + '</div>' +
+    var dz = designOf(c), D = dz && CARD_DESIGNS[dz];
+    var tag = still === true ? 'div' : 'a';
+    return '<' + tag + ' class="ccard' + (dz ? ' d-' + dz : '') + '"' + (tag === 'a' ? ' href="#channel/' + esc(c.id) + '"' : '') + (dz ? '' : ' style="--cc:' + esc(cardColor(c)) + '"') + '>' +
+      (D ? '<div class="cc-head"><span class="cc-brand">' + brandHtml(D.brand) + '</span><span class="cc-prod">' + D.prod + '</span></div>'
+        : '<div class="cc-head"><b class="cc-name">' + esc(c.name) + '</b></div>') +
+      '<div class="cc-mid"><span class="cc-chip"></span><span class="cc-num">•••• ' + esc(c.last4 || '····') + '</span>' + '</div>' +
       (u.limit ? '<div class="row between cc-lim"><span>วงเงิน</span><b class="num">' + money(u.limit) + '</b></div>' +
         '<div class="cc-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
         '<div class="cc-small">ใช้ไป ~' + money(u.used) + ' · เหลือ ~' + money(u.left) + '</div>'
         : '<div class="cc-small">ยังไม่ได้ใส่วงเงิน</div>') +
       (shared.length ? '<div class="cc-small">ใช้วงเงินร่วมกับ ' + esc(shared.join(', ')) + '</div>' : '') +
-      '<div class="cc-small">ตัดรอบ ~' + shortDate(cut) + ' · ครบกำหนด ~' + shortDate(nextDue(c, t)) + '</div></a>';
+      '<div class="cc-small">ตัดรอบ ~' + shortDate(cut) + ' · ครบกำหนด ~' + shortDate(nextDue(c, t)) + '</div></' + tag + '>';
   }
 
   function renderChannels(app) {
@@ -695,7 +715,7 @@
     var groups = {}; (S.data.channels || []).forEach(function (x) { if (x.limit_group) groups[x.limit_group] = 1; });
     function val(k) { return esc(v[k] === undefined || v[k] === null ? '' : v[k]); }
     app.innerHTML = header(c ? 'แก้ไขช่องทาง' : 'เพิ่มช่องทางจ่าย', '<a href="#channels" class="muted">‹ กลับ</a>') +
-      (c && cardKind(c.kind) ? '<div class="cards">' + cardTile(c).replace('<a class="ccard" href="#channel/' + esc(c.id) + '"', '<div class="ccard"').replace(/<\/a>$/, '</div>') + '</div>' : '') +
+      (c && cardKind(c.kind) ? '<div class="cards">' + cardTile(c, true) + '</div>' : '') +
       '<div class="card"><label>ชื่อ</label><input id="c_name" value="' + val('name') + '" placeholder="เช่น KTC VISA">' +
       '<label>ประเภท</label><select id="c_kind">' + Object.keys(CH_KIND).map(function (k) { return '<option value="' + k + '"' + (k === v.kind ? ' selected' : '') + '>' + CH_KIND[k] + '</option>'; }).join('') + '</select>' +
       '<div id="c_cardf">' +
@@ -706,7 +726,10 @@
       '<div class="row" style="gap:10px;align-items:flex-start"><div class="grow"><label>วันตัดรอบ</label><input id="c_cut" inputmode="numeric" placeholder="เช่น 5" value="' + val('cycle_start_day') + '"></div>' +
       '<div class="grow"><label>วันครบกำหนดจ่าย</label><input id="c_due" inputmode="numeric" placeholder="31 = สิ้นเดือน" value="' + val('due_day') + '"></div></div>' +
       '<p class="muted small">ยอดที่รูดตั้งแต่วันตัดรอบเป็นต้นไปจะเข้าบิลเดือนถัดไป</p>' +
-      '<label>สีบัตร</label><div class="swatches">' + CARD_COLORS.map(function (k) { return '<button type="button" data-color="' + k + '" class="' + (k === color ? 'on' : '') + '" style="background:' + k + '" aria-label="สี ' + k + '"></button>'; }).join('') + '</div>' +
+      '<label>ลายบัตร</label><div class="designs">' + Object.keys(CARD_DESIGNS).map(function (k) {
+        return '<button type="button" data-color="d:' + k + '" class="ccard mini d-' + k + (('d:' + k) === color ? ' on' : '') + '"><span class="cc-prod">' + CARD_DESIGNS[k].prod + '</span><em>' + esc(CARD_DESIGNS[k].name) + '</em></button>';
+      }).join('') + '</div>' +
+      '<label>หรือสีพื้น</label><div class="swatches">' + CARD_COLORS.map(function (k) { return '<button type="button" data-color="' + k + '" class="' + (k === color ? 'on' : '') + '" style="background:' + k + '" aria-label="สี ' + k + '"></button>'; }).join('') + '</div>' +
       '</div>' +
       '<label id="c_payl"></label><div class="row" style="gap:10px"><input id="c_bank" placeholder="ธนาคาร" value="' + val('pay_to_bank') + '" style="flex:1"><input id="c_acc" placeholder="เลขบัญชี" inputmode="numeric" value="' + val('pay_to_account') + '" style="flex:2"></div>' +
       '<p></p><button class="btn" id="c_save">บันทึก</button>' +
