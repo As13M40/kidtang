@@ -482,6 +482,7 @@
     var s = L.monthSummary(txs(), ym, chs), prev = L.monthSummary(txs(), L.addMonths(ym, -1), chs);
     var diff = prev.total ? (s.total - prev.total) / prev.total * 100 : null;
     var unfilled = txs().filter(function (t) { return !L.hasPayer(t); }).length;
+    var pendingN = txs().filter(L.isPending).length;
     var months = monthOptions(), years = {};
     months.forEach(function (m) { years[m.slice(0, 4)] = true; });
     var bars = [], max = 0;
@@ -503,6 +504,7 @@
         return '<option value="' + y + '"' + (ym.slice(0, 4) === y ? ' selected' : '') + '>' + (Number(y) + 543) + '</option>';
       }).join('') + '</select></div>' +
       (unfilled ? '<a href="#list" id="gofill" class="banner" style="display:block;text-decoration:none">ยังไม่ระบุคนจ่ายเงิน ' + unfilled + ' รายการ แตะเพื่อเติม</a>' : '') +
+      (pendingN ? '<a href="#list" id="gopend" class="banner" style="display:block;text-decoration:none">รอยอดจริง ' + pendingN + ' รายการ (เช่น MRT) แตะเพื่อใส่ยอดจริง</a>' : '') +
       '<div id="mview" class="swipe"><div class="card" id="sw"><div class="row between"><span class="muted">' + L.thMonth(ym) + '</span><span class="muted small">ปัดซ้าย-ขวาเพื่อเปลี่ยนเดือน</span></div>' +
       '<div class="big num">' + money(s.total) + '</div>' +
       '<div class="muted small">' + s.count + ' รายการ' + (diff === null ? '' : ' · <span class="' + (diff > 0 ? 'up' : 'down') + '">' + (diff > 0 ? '▲' : '▼') + Math.abs(diff).toFixed(2) + '%</span> จากเดือนก่อน') + '</div>' +
@@ -516,6 +518,7 @@
     function setMonth(m) { S.swipeIn = m > ym ? 1 : m < ym ? -1 : 0; S.month = m; render(); }
     $('#mm').onchange = $('#yy').onchange = function () { setMonth($('#yy').value + '-' + $('#mm').value); };
     if ($('#gofill')) $('#gofill').onclick = function () { S.listFilter = 'unfilled'; };
+    if ($('#gopend')) $('#gopend').onclick = function () { S.listFilter = 'pending'; };
     bindPie(s.total);
     monthSwipe($('#mview'), ym, setMonth);
   }
@@ -577,8 +580,10 @@
     return c && c.kind === 'promptpay' ? 'pp' : 'other';
   }
   function renderList(app) {
-    var chs = chById(), cats = catById(), n = names(), ym = S.month, byMonth = S.listFilter !== 'unfilled';
-    var base = txs().filter(function (t) { return byMonth ? L.ym(t.date) === ym : !L.hasPayer(t); });
+    var chs = chById(), cats = catById(), n = names(), ym = S.month, f = S.listFilter, byMonth = f !== 'unfilled' && f !== 'pending';
+    var pendingN = txs().filter(L.isPending).length;
+    if (f === 'pending' && !pendingN) { f = S.listFilter = 'all'; byMonth = true; }
+    var base = txs().filter(function (t) { return byMonth ? L.ym(t.date) === ym : f === 'pending' ? L.isPending(t) : !L.hasPayer(t); });
     if (S.listQuery) { var q = S.listQuery.toLowerCase(); base = base.filter(function (t) { return String(t.description).toLowerCase().indexOf(q) >= 0; }); }
     var cnt = { all: base.length, card: 0, pp: 0, other: 0 };
     base.forEach(function (t) { cnt[txType(t, chs)]++; });
@@ -590,7 +595,9 @@
     var hasOther = activeChannels().some(function (c) { return !isCardCh(c) && c.kind !== 'promptpay'; }) || cnt.other > 0;
     app.innerHTML = header('รายการ', '<span class="row" style="gap:14px"><a href="#history" class="muted">↺ ประวัติ</a><a href="#settings" class="muted" aria-label="ตั้งค่า">⚙︎ ตั้งค่า</a></span>') +
       '<div class="seg"><button data-f="all" class="' + (byMonth ? 'on' : '') + '">ตามเดือน</button>' +
-      '<button data-f="unfilled" class="' + (!byMonth ? 'on' : '') + '">ยังไม่ระบุคนจ่ายเงิน</button></div>' +
+      '<button data-f="unfilled" class="' + (f === 'unfilled' ? 'on' : '') + '">ยังไม่ระบุคนจ่าย</button>' +
+      (pendingN ? '<button data-f="pending" class="' + (f === 'pending' ? 'on' : '') + '">รอยอดจริง ' + pendingN + '</button>' : '') + '</div>' +
+      (f === 'pending' ? '<p class="muted small">ยอดของรายการเหล่านี้ยังเป็นตัวเลขประมาณ พอเห็นยอดจริงในบิลหรือแอปธนาคาร แตะรายการเพื่อแก้ยอด แล้วเอาเครื่องหมาย "รอยอดจริง" ออก</p>' : '') +
       (byMonth ? '<div class="row mnav"><button class="btn ghost small" id="pm" aria-label="เดือนก่อน">‹</button><b class="grow" style="text-align:center">' + L.thMonth(ym) + '</b><button class="btn ghost small" id="nm" aria-label="เดือนถัดไป">›</button></div>' : '') +
       '<div class="chips">' + LIST_TYPES.filter(function (x) { return x[0] !== 'other' || hasOther; }).map(function (x) {
         return '<button type="button" data-type="' + x[0] + '" class="' + (type === x[0] ? 'on' : '') + '">' + x[1] + ' <span>' + cnt[x[0]] + '</span></button>';
@@ -601,9 +608,9 @@
       '<div class="card list">' + (shown.length ? shown.map(function (t) {
         var day = t.date !== lastDay ? '<div class="daylabel">' + esc(t.date) + '</div>' : ''; lastDay = t.date;
         var who = t.paid_by ? '<span class="pill ' + t.paid_by.toLowerCase() + '">' + esc(n[t.paid_by] || t.paid_by) + (isCardCh(chs[t.channel_id]) ? ' รูดบัตร' : ' จ่าย' + (L.repayOf(t) > 0 ? ' · ' + esc(n[t.paid_by === 'A' ? 'B' : 'A']) + ' คืน ' + money(L.repayOf(t)) : '')) + '</span>' : '<span class="pill warn">ยังไม่ระบุ</span>';
-        return day + '<div class="item" data-id="' + esc(t.id) + '"><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + '</div>' +
+        return day + '<div class="item" data-id="' + esc(t.id) + '"><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + (L.isPending(t) ? ' <span class="pill warn">รอยอดจริง</span>' : '') + '</div>' +
           '<div class="muted small">' + esc(chLabel(chs[t.channel_id])) + (t.category_id && cats[t.category_id] ? ' · ' + esc(cats[t.category_id].name) : '') + ' · รอบ ' + esc(t.billing_cycle || '-') + (isMoved(t) ? ' (ย้ายรอบ)' : '') + '</div>' + who + '</div>' +
-          '<div class="num">' + money(t.amount) + '</div></div>';
+          '<div class="num">' + (L.isPending(t) ? '~' : '') + money(t.amount) + '</div></div>';
       }).join('') : '<p class="muted">ไม่มีรายการ</p>') + '</div></div>' + nav('list');
     $$('.seg button[data-f]').forEach(function (b) { b.onclick = function () { S.listFilter = b.dataset.f; render(); }; });
     $$('.chips button[data-type]').forEach(function (b) { b.onclick = function () { S.listType = b.dataset.type; render(); }; });
@@ -621,7 +628,7 @@
   var H_VERB = { add: 'เพิ่ม', edit: 'แก้ไข', 'delete': 'ลบ', stop: 'หยุด', close: 'ปิดยอด', reopen: 'เปิดยอดอีกครั้ง' };
   var H_ENT = { tx: 'รายการ', settle: 'การโอน', rec: 'รายการประจำ', ch: 'ช่องทางจ่าย', debt: 'ยอดค้าง', inst: 'การจ่ายยอดค้าง' };
   var H_FIELD = { date: 'วันที่', description: 'ชื่อรายการ', amount: 'จำนวนเงิน', category_id: 'หมวดหมู่', channel_id: 'จ่ายผ่าน',
-    paid_by: 'คนจ่ายเงิน', repay: 'ยอดจ่ายคืน', billing_cycle: 'รอบบิล', note: 'โน้ต', bucket_id: 'กลุ่ม', receipt_url: 'ใบเสร็จ',
+    paid_by: 'คนจ่ายเงิน', repay: 'ยอดจ่ายคืน', billing_cycle: 'รอบบิล', amount_pending: 'รอยอดจริง', note: 'โน้ต', bucket_id: 'กลุ่ม', receipt_url: 'ใบเสร็จ',
     name: 'ชื่อ', kind: 'ประเภท', last4: 'เลขท้ายบัตร', credit_limit: 'วงเงิน', limit_group: 'กลุ่มวงเงิน', cycle_start_day: 'วันตัดรอบ', due_day: 'วันครบกำหนด',
     pay_to_bank: 'ธนาคาร', pay_to_account: 'เลขบัญชี', color: 'สี', active: 'ใช้งาน', principal: 'ยอดเงิน', monthly_payment: 'เดือนละ',
     total_installments: 'จำนวนงวด', interest_rate: 'ดอกเบี้ย %', group: 'หมวด', debtor: 'คนจ่าย', creditor: 'จ่ายคืนให้', status: 'สถานะ', sort_order: 'ลำดับ' };
@@ -637,6 +644,7 @@
     if (f === 'category_id') { var c = catById()[v]; return c ? c.name : v; }
     if (f === 'channel_id') { var ch = chById()[v]; return ch ? chLabel(ch) : v; }
     if (f === 'date') return String(v).slice(0, 10);
+    if (f === 'amount_pending') return v === true || v === 'TRUE' || v === 'true' ? 'ใช่' : 'ไม่';
     return v;
   }
 
@@ -1041,6 +1049,7 @@
       '<label>จำนวนเงิน</label>' +
       '<input id="amt" class="amount" inputmode="none" autocomplete="off" value="' + esc(startVal) + '" placeholder="0.00">' +
       '<div class="preview muted" id="pv"></div>' +
+      '<label class="chk-line"><input type="checkbox" id="pend"' + (t && L.isPending(t) ? ' checked' : '') + '> <span>รอยอดจริง <span class="muted small">ยอดตอนนี้เป็นตัวเลขประมาณ เช่น MRT ที่แจ้งตัดแค่ 1 บาท</span></span></label>' +
       '<label>รายการ</label><input id="desc" value="' + esc(v.description) + '" placeholder="เช่น ข้าวเย็น, Grab" autocomplete="off">' +
       '<label>วันที่</label><input id="date" type="date" value="' + esc(v.date) + '">' +
       '<label>หมวดหมู่</label><select id="cat"><option value="">— ไม่ระบุ —</option>' + cats.map(function (c) {
@@ -1165,12 +1174,36 @@
     }
     $('#bc').onchange = function () { bcPick = this.value; };
     $('#ch').addEventListener('change', fillCycle); $('#date').addEventListener('change', fillCycle); fillCycle();
+    // pending amount: MRT taps only show a 1 baht hold; keep an estimate until the statement shows the real fare
+    var pendTouched = !!t, wasPending = !!(t && L.isPending(t)), amt0 = amt.value;
+    function estimate() { return L.estimateFor(txs(), $('#desc').value, $('#ch').value); }
+    function pendHint() {
+      var e = $('#pend').checked ? estimate() : null;
+      amt.placeholder = e ? '~' + e.toFixed(2) + ' (ยอดประมาณ)' : '0.00';
+    }
+    $('#pend').onchange = function () { pendTouched = true; pendHint(); };
+    $('#desc').addEventListener('input', function () {
+      if (!pendTouched) $('#pend').checked = /^mrt\b/i.test(this.value.trim()) && isCardCh(chById()[$('#ch').value]);
+      pendHint();
+    });
+    $('#ch').addEventListener('change', function () {
+      if (!pendTouched) $('#pend').checked = /^mrt\b/i.test($('#desc').value.trim()) && isCardCh(chById()[this.value]);
+      pendHint();
+    });
+    // editing a pending item: typing the real amount clears the flag (tick it again if it is still a guess)
+    amt.addEventListener('input', function () { if (wasPending && amt.value !== amt0) { $('#pend').checked = false; wasPending = false; } });
+    pendHint();
     $('#cat').onchange = function () { if (!$('#ch').value && lastCh[this.value]) { $('#ch').value = lastCh[this.value]; payerHint(); } };
     $$('#pb button').forEach(function (b) { b.onclick = function () { paidBy = b.dataset.v; $$('#pb button').forEach(function (x) { x.classList.toggle('on', x === b); }); payerHint(); }; });
     $('#save').onclick = function () {
       var amount = preview(), typed = clean(amt), expr = '';
       if (isExpr(typed)) expr = typed;
       else if (lastExpr && amount !== null) { try { if (C.evaluate(lastExpr) === amount) expr = lastExpr; } catch (e) {} }
+      var pend = $('#pend').checked;
+      if (amount === null && pend && !typed) {
+        amount = estimate();
+        if (amount === null) return toast('ใส่ยอดประมาณไว้ก่อน เช่น 22');
+      }
       if (amount === null) return toast('จำนวนเงินไม่ถูกต้อง');
       var desc = $('#desc').value.trim(), date = $('#date').value, ch = $('#ch').value;
       if (!desc) return toast('ใส่ชื่อรายการ');
@@ -1188,7 +1221,7 @@
       var data = { date: date, description: desc, amount: amount, amount_expr: expr,
         category_id: $('#cat').value, channel_id: ch, paid_by: paidBy,
         split_a_pct: card ? (paidBy === 'A' ? 100 : 0) : L.splitFromRepay(paidBy, Math.abs(amount), repay), note: $('#note').value.trim(),
-        billing_cycle: card ? $('#bc').value : '' };
+        billing_cycle: card ? $('#bc').value : '', amount_pending: pend ? true : '' };
       if ($('#cat').value) { lastCh[$('#cat').value] = ch; LS.set('kt_lastch', lastCh); }
       enqueue({ op: t ? 'tx_update' : 'tx_add', id: t ? t.id : newId('tx_'), data: data });
       if (S.afterSave) { S.afterSave(); S.afterSave = null; }
@@ -1253,10 +1286,10 @@
         .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
       return rows.map(function (t) {
         var d = Number(String(t.date).slice(8, 10)), near = cut && Math.abs(d - cut) <= 2;
-        return '<div class="item mv"><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + '</div>' +
+        return '<div class="item mv"><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + (L.isPending(t) ? ' <span class="pill warn">รอยอดจริง</span>' : '') + '</div>' +
           '<div class="muted small">' + shortDate(t.date) + (t.paid_by ? ' · ' + esc(n[t.paid_by]) + ' รูด' : '') +
           (isMoved(t) ? ' · <span class="pill">ย้ายมาจาก ' + esc(autoCycle(t)) + '</span>' : near ? ' · <span class="pill warn">ใกล้วันตัดรอบ</span>' : '') + '</div></div>' +
-          '<div class="mvr"><div class="num">' + money(t.amount) + '</div><div class="mvb">' +
+          '<div class="mvr"><div class="num">' + (L.isPending(t) ? '~' : '') + money(t.amount) + '</div><div class="mvb">' +
           '<button type="button" data-mv="' + esc(t.id) + '" data-to="' + prevL + '" aria-label="ย้ายไปบิล ' + prevL + '">‹ ' + prevL + '</button>' +
           '<button type="button" data-mv="' + esc(t.id) + '" data-to="' + nextL + '" aria-label="ย้ายไปบิล ' + nextL + '">' + nextL + ' ›</button></div></div></div>';
       }).join('');
@@ -1291,6 +1324,7 @@
           (b.leftB > 0 ? '<button class="btn small" data-pay="B" data-ref="' + esc(b.ref) + '" data-amt="' + b.leftB + '">' + esc(n.B) + ' โอนแล้ว</button>' : (b.b > 0 ? '<span class="pill b">ครบ</span>' : '')) + '</div>' +
           paidLines(b) +
           (b.unknown ? '<div class="banner">ยังไม่ระบุคนจ่ายเงิน ' + money(b.unknown) + ' บาท ไปเติมที่หน้ารายการ</div>' : '') +
+          (b.pending ? '<div class="banner">มี ' + b.pending + ' รายการที่ยังเป็นยอดประมาณ (รอยอดจริง) ยอดบิลนี้อาจยังไม่ตรง เช็กกับบิลจริงก่อนโอน</div>' : '') +
           '<details class="billitems" data-ref="' + esc(b.ref) + '"' + (S.openBills[b.ref] ? ' open' : '') + '><summary>รายการในบิลนี้ (' + b.count + ') · ย้ายไปบิลอื่น</summary>' +
           '<p class="muted small">วันตัดรอบที่ตั้งไว้เป็นค่าประมาณ ถ้าบิลจริงตัดต่างไป กด ‹ หรือ › เพื่อย้ายรายการไปบิลก่อนหน้าหรือบิลถัดไป</p>' +
           '<div class="list">' + billItems(x.ch) + '</div></details></div>';

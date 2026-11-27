@@ -131,9 +131,11 @@
   function cardBill(txs, ch, label, settlements) {
     var rows = txs.filter(function (t) { return t.channel_id === ch.id && t.billing_cycle === label; });
     var total = 0, a = 0, b = 0, unknown = 0;
+    var pending = 0;
     rows.forEach(function (t) {
       var amt = Number(t.amount) || 0;
       total += amt;
+      if (isPending(t)) pending++;
       var pa = shareA(t);
       if (pa === null) { unknown += amt; return; }
       a += amt * pa / 100; b += amt * (100 - pa) / 100;
@@ -144,7 +146,7 @@
       if (s.from === 'A') paidA += Number(s.amount) || 0; else if (s.from === 'B') paidB += Number(s.amount) || 0;
     });
     return { label: label, due: dueDate(ch, label), count: rows.length, total: r2(total), a: r2(a), b: r2(b), unknown: r2(unknown),
-      paidA: r2(paidA), paidB: r2(paidB), leftA: r2(Math.max(0, a - paidA)), leftB: r2(Math.max(0, b - paidB)), ref: ref };
+      pending: pending, paidA: r2(paidA), paidB: r2(paidB), leftA: r2(Math.max(0, a - paidA)), leftB: r2(Math.max(0, b - paidB)), ref: ref };
   }
 
   /** Card bills past their due date with something still unpaid, from fromYm ('2026-11') on. Oldest first. */
@@ -161,6 +163,18 @@
       });
     });
     return out.sort(function (x, y) { return x.bill.due < y.bill.due ? -1 : x.bill.due > y.bill.due ? 1 : 0; });
+  }
+
+  /** Amount is a placeholder until the real one shows on the statement (e.g. MRT taps that only show a 1 baht hold). */
+  function isPending(t) { return t.amount_pending === true || t.amount_pending === 'TRUE' || t.amount_pending === 'true'; }
+  /** Best guess for a pending item: the latest confirmed amount with the same description (same channel first). */
+  function estimateFor(txs, desc, channelId) {
+    var d = String(desc || '').trim().toLowerCase();
+    if (!d) return null;
+    var same = (txs || []).filter(function (t) { return String(t.description || '').trim().toLowerCase() === d && !isPending(t) && Number(t.amount) > 0; })
+      .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+    var hit = same.filter(function (t) { return t.channel_id === channelId; })[0] || same[0];
+    return hit ? Number(hit.amount) : null;
   }
 
   /** Recurring items due on or before today. */
@@ -224,6 +238,6 @@
 
   var api = { MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, thMonth: thMonth, isCard: isCard,
     billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, splitA: splitA, repayOf: repayOf, splitFromRepay: splitFromRepay, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
-    oweDetail: oweDetail, overdueBills: overdueBills, isCycle: isCycle, shiftCycle: shiftCycle, ymOfCycle: ymOfCycle, dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
+    oweDetail: oweDetail, isPending: isPending, estimateFor: estimateFor, overdueBills: overdueBills, isCycle: isCycle, shiftCycle: shiftCycle, ymOfCycle: ymOfCycle, dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KTLogic = api;
 })(typeof window !== 'undefined' ? window : this);

@@ -140,3 +140,17 @@ console.log('cycle move and both-direction tests passed');
   assert.deepStrictEqual(L.overdueBills(txs, [u], st, '2026-12-01', '2026-11'), []);
 }
 console.log('overdue tests passed');
+// amounts still waiting for the statement (MRT taps)
+{
+  const txs = [
+    { id: 1, date: '2026-11-10', description: 'MRT', amount: 22, channel_id: 'one' },
+    { id: 2, date: '2026-11-12', description: 'mrt', amount: 34, channel_id: 'ktc' },
+    { id: 3, date: '2026-11-14', description: 'MRT', amount: 1, channel_id: 'one', amount_pending: true }];
+  assert.strictEqual(L.estimateFor(txs, 'MRT', 'one'), 22);    // same channel first, pending ignored
+  assert.strictEqual(L.estimateFor(txs, ' mrt ', 'x'), 34);    // else the latest anywhere
+  assert.strictEqual(L.estimateFor(txs, 'Grab', 'one'), null);
+  assert.ok(L.isPending({ amount_pending: 'TRUE' }) && !L.isPending({ amount_pending: '' }));
+  const b = L.cardBill([{ channel_id: 'one', billing_cycle: 'Dec-26', amount: 22, paid_by: 'B', amount_pending: true }, { channel_id: 'one', billing_cycle: 'Dec-26', amount: 5, paid_by: 'B' }], { id: 'one', due_day: 31 }, 'Dec-26', []);
+  assert.deepStrictEqual([b.total, b.pending], [27, 1]);
+}
+console.log('pending amount tests passed');

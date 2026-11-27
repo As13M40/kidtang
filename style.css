@@ -249,3 +249,6 @@ details > summary { cursor: pointer; color: var(--brand-ink); font-size: 14px; p
 .card.overdue { border-color: var(--warn); }
 .odbill + .odbill { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
 .kp-grid button.eq.done { font-size: 18px; letter-spacing: .5px; }
+.chk-line { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; font-size: 15px; cursor: pointer; }
+.chk-line input { width: 20px; height: 20px; margin: 2px 0 0; flex: 0 0 auto; accent-color: var(--brand); }
+.chk-line .small { display: block; }

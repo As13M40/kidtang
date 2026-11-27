@@ -30,7 +30,7 @@ var INST_FIELDS = ['debt_id', 'date', 'amount', 'principal_part', 'interest_part
 var INST_HEAD = ['id'].concat(INST_FIELDS, ['created_at', 'deleted_at']);
 
 var TX_FIELDS = ['date', 'description', 'amount', 'category_id', 'channel_id', 'paid_by', 'split_a_pct',
-  'billing_cycle', 'bucket_id', 'note', 'receipt_url', 'amount_expr'];
+  'billing_cycle', 'bucket_id', 'note', 'receipt_url', 'amount_expr', 'amount_pending'];
 
 // ---------------------------------------------------------------- web app entry
 
@@ -470,6 +470,7 @@ function batch_(ops) {
   try {
     var channels = table_('Channels');
     if (ops.some(function (op) { return op.op === 'settle_delete'; })) ensureCols_('Settlements', ['deleted_at']);
+    if (ops.some(function (op) { return /^tx_(add|update)$/.test(op.op) && op.data && op.data.amount_pending !== undefined; })) ensureCols_('Transactions', ['amount_pending']);
     if (ops.some(function (op) { return /^(ch|debt|inst)_/.test(op.op); })) {
       ensureCols_('Channels', ['color']);
       ensureCols_('Debts', DEBT_HEAD);
@@ -677,18 +678,19 @@ function cycleOfYm_(y, mo) { y += Math.floor(mo / 12); mo = ((mo % 12) + 12) % 1
 
 /** Same as logic.js cardBill: each person's share of a card bill minus what they recorded as paid. */
 function cardBill_(tx, settlements, ch, label) {
-  var total = 0, a = 0, b = 0, unknown = 0, paidA = 0, paidB = 0, ref = ch.id + '|' + label;
+  var total = 0, a = 0, b = 0, unknown = 0, paidA = 0, paidB = 0, pending = 0, ref = ch.id + '|' + label;
   tx.forEach(function (t) {
     if (t.channel_id !== ch.id || String(t.billing_cycle).replace(/^'/, '') !== label) return;
     var amt = Number(t.amount) || 0;
     total += amt;
+    if (t.amount_pending === true || t.amount_pending === 'TRUE') pending++;
     if (t.paid_by === 'A') a += amt; else if (t.paid_by === 'B') b += amt; else unknown += amt;
   });
   settlements.forEach(function (s) {
     if (s.kind !== 'card_payment' || s.cycle_or_ref !== ref) return;
     if (s.from === 'A') paidA += Number(s.amount) || 0; else if (s.from === 'B') paidB += Number(s.amount) || 0;
   });
-  return { total: r2_(total), unknown: r2_(unknown), leftA: r2_(Math.max(0, a - paidA)), leftB: r2_(Math.max(0, b - paidB)) };
+  return { total: r2_(total), unknown: r2_(unknown), pending: pending, leftA: r2_(Math.max(0, a - paidA)), leftB: r2_(Math.max(0, b - paidB)) };
 }
 
 /**
@@ -759,7 +761,8 @@ function dailyJob() {
       return it.title + '\n' +
         '  ครบกำหนด ' + Utilities.formatDate(it.due, TZ, 'd MMM yyyy') + (it.kind === 'upcoming' ? ' (อีก ' + it.daysTo + ' วัน)' : '') + '\n' +
         '  ส่วนของคุณที่ยังไม่ได้โอน ' + money_(left) + ' บาท' + (it.bill.unknown > 0 ? ' (มีรายการที่ยังไม่ระบุคนจ่าย ' + money_(it.bill.unknown) + ')' : '') + '\n' +
-        '  โอนเข้า ' + (it.ch.pay_to_bank || '') + ' ' + String(it.ch.pay_to_account || '').replace(/^'/, '');
+        '  โอนเข้า ' + (it.ch.pay_to_bank || '') + ' ' + String(it.ch.pay_to_account || '').replace(/^'/, '') +
+        (it.bill.pending ? '\n  มี ' + it.bill.pending + ' รายการที่ยังเป็นยอดประมาณ (รอยอดจริง เช่น MRT) เช็กยอดในบิลแล้วแก้ในแอปก่อนโอน' : '');
     }).join('\n\n') + '\n\n' + (over ? 'บิลที่เลยกำหนดย้ายไปแสดงในแท็บ "ยอดค้าง" แล้ว ' : '') +
       'โอนแล้วกด "โอนแล้ว" ในแอปเพื่อหยุดแจ้งเตือน\n' + APP_URL + (over ? '#owe' : '#due');
     MailApp.sendEmail(to, subject, body);
