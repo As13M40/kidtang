@@ -240,7 +240,7 @@
   }
 
   function nav(on) {
-    var items = [['home', '⌂', 'ภาพรวม'], ['list', '☰', 'รายการ'], ['add', '+', 'บันทึก'], ['due', '◷', 'ต้องจ่าย'], ['settle', '⇄', 'ใครค้างใคร']];
+    var items = [['home', '⌂', 'ภาพรวม'], ['list', '☰', 'รายการ'], ['add', '+', 'บันทึก'], ['due', '◷', 'บัตรเครดิต'], ['settle', '⇄', 'PromptPay']];
     return '<nav class="tabs">' + items.map(function (i) {
       return '<a href="#' + i[0] + '" class="' + (on === i[0] ? 'on ' : '') + (i[0] === 'add' ? 'add' : '') + '"><b>' + i[1] + '</b>' + i[2] + '</a>';
     }).join('') + '</nav>';
@@ -536,7 +536,7 @@
     var n = names(), cats = (S.data.categories || []).filter(function (c) { return c.active !== false; });
     var startVal = t ? (Number(v.amount) || 0).toFixed(2) : (v.amount_expr || '');
     app.innerHTML = header(t ? 'แก้ไขรายการ' : 'บันทึกค่าใช้จ่าย', '<a href="#list" class="muted">ยกเลิก</a>') +
-      '<label>จำนวนเงิน (แตะเพื่อเปิดแป้นคิดเลข)</label>' +
+      '<label>จำนวนเงิน</label>' +
       '<input id="amt" class="amount" inputmode="none" autocomplete="off" value="' + esc(startVal) + '" placeholder="0.00">' +
       '<div class="preview muted" id="pv"></div>' +
       '<label>รายการ</label><input id="desc" value="' + esc(v.description) + '" placeholder="เช่น ข้าวเย็น, Grab" autocomplete="off">' +
@@ -544,14 +544,15 @@
       '<label>หมวดหมู่</label><select id="cat"><option value="">— ไม่ระบุ —</option>' + cats.map(function (c) {
         return '<option value="' + esc(c.id) + '"' + (c.id === v.category_id ? ' selected' : '') + '>' + esc(c.name) + '</option>';
       }).join('') + '</select>' +
-      '<label>ช่องทางจ่าย</label><select id="ch"><option value="">— เลือก —</option>' + activeChannels().map(function (c) {
+      '<label>จ่ายผ่าน</label><select id="ch"><option value="">— เลือก —</option>' + activeChannels().map(function (c) {
         return '<option value="' + esc(c.id) + '"' + (c.id === v.channel_id ? ' selected' : '') + '>' + esc(chLabel(c)) + '</option>';
       }).join('') + '</select>' +
       '<label id="pbl">คนจ่ายเงิน</label><div class="seg" id="pb"><button type="button" data-v="A" class="' + (v.paid_by === 'A' ? 'on' : '') + '">' + esc(n.A) + '</button>' +
       '<button type="button" data-v="B" class="' + (v.paid_by === 'B' ? 'on' : '') + '">' + esc(n.B) + '</button></div>' +
       '<div class="muted small" id="pbh" style="margin-top:6px"></div>' +
       '<div id="rpw" hidden><label id="rpl">จำนวนที่ต้องจ่ายคืน</label>' +
-      '<input id="rp" inputmode="decimal" autocomplete="off" placeholder="0.00 (ไม่ต้องคืน)" value="' + (t && L.repayOf(t) > 0 ? L.repayOf(t).toFixed(2) : '') + '"></div>' +
+      '<input id="rp" class="amount" inputmode="none" autocomplete="off" placeholder="0.00" value="' + (t && L.repayOf(t) > 0 ? L.repayOf(t).toFixed(2) : '') + '">' +
+      '<div class="preview muted" id="rpv"></div></div>' +
       '<label>หมายเหตุ</label><input id="note" value="' + esc(v.note) + '">' +
       '<p></p><button class="btn" id="save">บันทึก</button>' +
       (t ? '<p></p><button class="btn danger" id="del">ลบรายการนี้</button>' : '') + nav('add') +
@@ -560,62 +561,71 @@
           var cls = /[0-9.]/.test(k) ? 'd' : k === 'C' || k === '⌫' ? 'f' : 'o';
           return '<button type="button" class="' + cls + '" data-k="' + k + '">' + k + '</button>';
         }).join('');
-      }).join('') + '<button type="button" class="f" data-k="done">ซ่อน</button><button type="button" class="eq" data-k="=">=</button></div></div>';
+      }).join('') + '<button type="button" class="f" data-k="done">ok</button><button type="button" class="eq" data-k="=">=</button></div></div>';
 
     var paidBy = v.paid_by || '';
-    var amt = $('#amt'), lastExpr = v.amount_expr || '';
+    var amt = $('#amt'), rp = $('#rp'), lastExpr = v.amount_expr || '', cur = amt;
     function isExpr(s) { return /[+\-−×÷*/()%]/.test(String(s).replace(/^-/, '')); }
-    function preview() {
-      var r = previewInner(); $('#kpv').textContent = $('#pv').textContent; $('#kpv').className = 'kp-pv ' + $('#pv').className.replace('preview', ''); return r;
+    function clean(el) { return el.value.replace(/=/g, '').trim(); }
+    // amount must be > 0; pay-back may be empty or 0 (= nothing to pay back)
+    function evalBox(el) {
+      var s = clean(el);
+      if (!s) return el === rp ? 0 : null;
+      if (el === rp && /^0*([.,]0*)?$/.test(s)) return 0;
+      return C.evaluate(s);
     }
-    function previewInner() {
-      var s = amt.value.replace(/=/g, '').trim(), pv = $('#pv');
-      if (!s) { pv.textContent = ''; pv.className = 'preview muted'; return null; }
-      try { var r = C.evaluate(s); pv.textContent = isExpr(s) ? '= ' + money(r) : ''; pv.className = 'preview muted'; return r; }
-      catch (e) { pv.textContent = e.message; pv.className = 'preview err'; return null; }
+    function previewBox(el) {
+      var pv = el === amt ? $('#pv') : $('#rpv'), s = clean(el), r = null;
+      try { r = evalBox(el); pv.textContent = s && isExpr(s) ? '= ' + money(r) : ''; pv.className = 'preview muted'; }
+      catch (e) { pv.textContent = e.message; pv.className = 'preview err'; r = null; }
+      if (el === cur) { $('#kpv').textContent = pv.textContent; $('#kpv').className = 'kp-pv ' + pv.className.replace('preview', ''); }
+      return r;
     }
+    function preview() { return previewBox(amt); }
     // "=" (key, button or Enter): replace the expression with its result, 2 decimals
-    function equals() {
-      var s = amt.value.replace(/=/g, '').trim();
-      amt.value = s;
-      if (!s) return preview();
-      try {
-        var r = C.evaluate(s);
-        if (isExpr(s)) lastExpr = s;
-        amt.value = r.toFixed(2);
-        amt.setSelectionRange(amt.value.length, amt.value.length);
-      } catch (e) { /* keep the text, preview shows the error */ }
-      preview();
+    function equals(el) {
+      var s = clean(el);
+      el.value = s;
+      if (s) {
+        try {
+          var r = evalBox(el);
+          if (el === amt && isExpr(s)) lastExpr = s;
+          el.value = r.toFixed(2);
+          el.setSelectionRange(el.value.length, el.value.length);
+        } catch (e) { /* keep the text, preview shows the error */ }
+      }
+      previewBox(el);
     }
-    amt.oninput = function () { if (amt.value.indexOf('=') >= 0) equals(); else preview(); };
-    amt.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); equals(); } };
-    preview();
+    [amt, rp].forEach(function (el) {
+      el.oninput = function () { if (el.value.indexOf('=') >= 0) equals(el); else previewBox(el); };
+      el.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); equals(el); } };
+      el.addEventListener('focus', function () { cur = el; previewBox(el); kpShow(true); });
+      el.addEventListener('blur', function () { kpShow(false); });
+    });
+    preview(); previewBox(rp);
     var kp = $('#kp');
     function kpShow(on) {
       kp.classList.toggle('open', on); document.body.classList.toggle('kp-open', on);
-      if (on) setTimeout(function () { amt.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 50);
+      if (on) setTimeout(function () { cur.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 50);
     }
-    amt.addEventListener('focus', function () { kpShow(true); });
-    amt.addEventListener('blur', function () { kpShow(false); });
-    kp.addEventListener('pointerdown', function (e) { e.preventDefault(); });   // keep focus (and the caret) in the amount box
+    kp.addEventListener('pointerdown', function (e) { e.preventDefault(); });   // keep focus (and the caret) in the box
     kp.addEventListener('mousedown', function (e) { e.preventDefault(); });
     $$('button', kp).forEach(function (b) {
       b.onclick = function () {
-        var k = b.dataset.k, v0 = amt.value;
-        var s = amt.selectionStart === null ? v0.length : amt.selectionStart, e = amt.selectionEnd === null ? s : amt.selectionEnd;
-        if (document.activeElement !== amt) { amt.focus(); s = e = v0.length; }
-        if (k === 'done') { amt.blur(); return; }
-        if (k === '=') { equals(); return; }
-        if (k === 'C') { amt.value = ''; s = 0; }
+        var el = cur, k = b.dataset.k, v0 = el.value;
+        var s = el.selectionStart === null ? v0.length : el.selectionStart, e = el.selectionEnd === null ? s : el.selectionEnd;
+        if (document.activeElement !== el) { el.focus(); s = e = v0.length; }
+        if (k === 'done') { equals(el); el.blur(); return; }
+        if (k === '=') { equals(el); return; }
+        if (k === 'C') { el.value = ''; s = 0; }
         else if (k === '⌫') {
-          if (s !== e) { amt.value = v0.slice(0, s) + v0.slice(e); }
-          else if (s > 0) { amt.value = v0.slice(0, s - 1) + v0.slice(s); s--; }
-        } else { amt.value = v0.slice(0, s) + k + v0.slice(e); s += k.length; }
-        amt.setSelectionRange(s, s); preview();
+          if (s !== e) { el.value = v0.slice(0, s) + v0.slice(e); }
+          else if (s > 0) { el.value = v0.slice(0, s - 1) + v0.slice(s); s--; }
+        } else { el.value = v0.slice(0, s) + k + v0.slice(e); s += k.length; }
+        el.setSelectionRange(s, s); previewBox(el);
         if (navigator.vibrate) try { navigator.vibrate(8); } catch (x) {}
       };
     });
-    if (!t) setTimeout(function () { amt.focus(); }, 0);
     // card: who swiped pays it all; other channels: payer + how much the other person pays back
     function payerHint() {
       var c = chById()[$('#ch').value], h = $('#pbh'), card = isCardCh(c), other = paidBy === 'A' ? 'B' : 'A';
@@ -628,20 +638,19 @@
     $('#cat').onchange = function () { if (!$('#ch').value && lastCh[this.value]) { $('#ch').value = lastCh[this.value]; payerHint(); } };
     $$('#pb button').forEach(function (b) { b.onclick = function () { paidBy = b.dataset.v; $$('#pb button').forEach(function (x) { x.classList.toggle('on', x === b); }); payerHint(); }; });
     $('#save').onclick = function () {
-      var amount = preview(), cur = amt.value.replace(/=/g, '').trim(), expr = '';
-      if (isExpr(cur)) expr = cur;
+      var amount = preview(), typed = clean(amt), expr = '';
+      if (isExpr(typed)) expr = typed;
       else if (lastExpr && amount !== null) { try { if (C.evaluate(lastExpr) === amount) expr = lastExpr; } catch (e) {} }
       if (amount === null) return toast('จำนวนเงินไม่ถูกต้อง');
       var desc = $('#desc').value.trim(), date = $('#date').value, ch = $('#ch').value;
       if (!desc) return toast('ใส่ชื่อรายการ');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast('เลือกวันที่');
-      if (!ch) return toast('เลือกช่องทางจ่าย');
+      if (!ch) return toast('เลือกว่าจ่ายผ่านอะไร');
       var card = isCardCh(chById()[ch]);
       if (!paidBy) return toast(card ? 'เลือกคนรูดบัตร' : 'เลือกคนจ่ายเงิน');
       var repay = 0;
       if (!card) {
-        var rs = $('#rp').value.replace(/,/g, '').trim();
-        repay = rs === '' ? 0 : Number(rs);
+        try { repay = evalBox(rp); } catch (e) { repay = NaN; }
         if (!isFinite(repay) || repay < 0) return toast('จำนวนที่ต้องจ่ายคืนไม่ถูกต้อง');
         repay = Math.round(repay * 100) / 100;
         if (repay > Math.abs(amount)) return toast('จำนวนที่ต้องจ่ายคืนต้องไม่เกินยอดรายการ');
@@ -677,7 +686,7 @@
       byAcc[k].a += x.bill.leftA; byAcc[k].b += x.bill.leftB; byAcc[k].unknown += x.bill.unknown;
     });
     var debts = (S.data.debts || []).filter(function (d) { return d.status !== 'closed' && Number(d.monthly_payment) > 0; });
-    app.innerHTML = header('ต้องจ่าย') +
+    app.innerHTML = header('บัตรเครดิต') +
       '<div class="row"><button class="btn ghost small" id="pm">‹</button><div class="grow" style="text-align:center"><b>บิลรอบ ' + L.thMonth(S.dueYm) + '</b><div class="muted small">' + label + '</div></div><button class="btn ghost small" id="nm">›</button></div>' +
       (Object.keys(byAcc).length ? '<div class="card"><h2 style="margin-top:0">สรุปยอดโอนเข้าบัญชีจ่ายบัตร</h2>' + Object.keys(byAcc).map(function (k) {
         var x = byAcc[k];
@@ -715,8 +724,8 @@
     var n = names(), o = L.owe(txs(), chById(), S.data.settlements || []);
     var debtor = o.aOwesB > 0 ? 'A' : 'B', creditor = debtor === 'A' ? 'B' : 'A', amt = Math.abs(o.aOwesB);
     var hist = (S.data.settlements || []).filter(function (s) { return s.kind === 'repay'; }).slice(-20).reverse();
-    app.innerHTML = header('ใครค้างใคร') +
-      '<div class="card"><p class="muted small" style="margin-top:0">นับจากยอด "ต้องจ่ายคืน" ของรายการที่ไม่ใช่บัตรเครดิต เช่น PromptPay หักด้วยยอดที่โอนคืนแล้ว (บัตรเครดิตดูที่หน้า "ต้องจ่าย")</p>' +
+    app.innerHTML = header('PromptPay') +
+      '<div class="card"><p class="muted small" style="margin-top:0">นับจากยอด "ต้องจ่ายคืน" ของรายการที่ไม่ใช่บัตรเครดิต เช่น PromptPay หักด้วยยอดที่โอนคืนแล้ว (บัตรเครดิตดูที่หน้า "บัตรเครดิต")</p>' +
       (amt < 0.01 ? '<div class="big">ไม่มีใครค้างใคร</div>' :
         '<div class="muted">' + esc(n[debtor]) + ' ต้องโอนให้ ' + esc(n[creditor]) + '</div><div class="big num">' + money(amt) + '</div>' +
         '<p></p><button class="btn" id="repay">บันทึกว่าโอนคืนแล้ว</button>') +
