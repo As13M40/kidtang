@@ -334,7 +334,7 @@
     };
   }
 
-  // ---- PIN lock: 6 slots that turn into the digits, keypad with a press feel, spinner while checking
+  // ---- PIN lock: 6 dots that fill as digits are typed, keypad with a press feel, spinner while checking
   function pressFeel(root) {
     $$('button', root).forEach(function (b) {
       function on() { b.classList.add('press'); }
@@ -355,7 +355,7 @@
       '<p class="forgot"><a href="#" id="forgot">ลืม PIN</a></p></div>' +
       '<div class="lockload" id="lockload" hidden><span class="spin" role="img" aria-label="กำลังเข้าใช้"></span></div>';
     function draw() {
-      $$('#slots .slot').forEach(function (s, i) { s.textContent = pin[i] || ''; s.classList.toggle('on', i < pin.length); });
+      $$('#slots .slot').forEach(function (s, i) { s.classList.toggle('on', i < pin.length); });
       var m = $('#lmsg');
       m.textContent = busy ? '' : msg;
       $('#lockload').hidden = !busy;
