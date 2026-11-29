@@ -9,7 +9,7 @@ var TZ = 'Asia/Bangkok';
 var SESSION_HOURS = 12;
 var MAX_FAILS = 5;
 var LOCK_MIN = 5;
-var PIN_MIN_LEN = 6;
+var PIN_LEN = 6;
 var RESET_CODE_MIN = 10;
 var RESET_MAX_ATTEMPTS = 5;
 var RESET_GAP_SEC = 60;
@@ -94,10 +94,8 @@ function randomDigits_(n) {
 
 function pinProblem_(pin) {
   pin = String(pin || '');
-  if (!/^\d+$/.test(pin) || pin.length < PIN_MIN_LEN) return 'PIN ต้องเป็นตัวเลขอย่างน้อย ' + PIN_MIN_LEN + ' หลัก';
-  if (/^(\d)\1+$/.test(pin)) return 'PIN เป็นเลขซ้ำกันทั้งหมดไม่ได้';
-  var asc = '01234567890123456789', desc = '98765432109876543210';
-  if (asc.indexOf(pin) >= 0 || desc.indexOf(pin) >= 0) return 'PIN เป็นเลขเรียงกันไม่ได้';
+  // exactly 6 digits; repeated or running digits are allowed (5 wrong tries lock it for a while)
+  if (!/^\d{6}$/.test(pin)) return 'PIN ต้องเป็นตัวเลข 6 หลัก';
   return '';
 }
 

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var L = window.KTLogic, C = window.KTCalc;
-  var IDLE_MS = 5 * 60 * 1000, LOCAL_MAX_FAILS = 5, LOCAL_LOCK_MS = 5 * 60 * 1000, PIN_MIN = 6;
+  var IDLE_MS = 5 * 60 * 1000, LOCAL_MAX_FAILS = 5, LOCAL_LOCK_MS = 5 * 60 * 1000;
 
   // ------------------------------------------------------------ themes (per device)
   var THEMES = [
@@ -334,35 +334,57 @@
     };
   }
 
-  // ---- PIN lock
+  // ---- PIN lock: 6 slots that turn into the digits, keypad with a press feel, spinner while checking
+  function pressFeel(root) {
+    $$('button', root).forEach(function (b) {
+      function on() { b.classList.add('press'); }
+      function off() { setTimeout(function () { b.classList.remove('press'); }, 110); }
+      b.addEventListener('pointerdown', on);
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { b.addEventListener(ev, off); });
+    });
+  }
   function renderLock(app) {
-    var pin = '', msg = '';
+    var pin = '', msg = '', busy = false;
+    app.innerHTML = '<div class="lock"><h1>kidtang</h1><p class="muted">ใส่ PIN 6 หลัก</p>' +
+      '<div class="slots" id="slots">' + [0, 1, 2, 3, 4, 5].map(function () { return '<span class="slot"></span>'; }).join('') + '</div>' +
+      '<div class="lockmsg" id="lmsg" role="status" aria-live="polite"></div>' +
+      '<div class="pinpad" id="pad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, 'del'].map(function (k) {
+        if (k === '') return '<span></span>';
+        return '<button type="button" data-k="' + k + '"' + (k === 'del' ? ' class="fn" aria-label="ลบ"' : '') + '>' + (k === 'del' ? '⌫' : k) + '</button>';
+      }).join('') + '</div>' +
+      '<p class="forgot"><a href="#" id="forgot">ลืม PIN</a></p></div>' +
+      '<div class="lockload" id="lockload" hidden><span class="spin" role="img" aria-label="กำลังเข้าใช้"></span></div>';
     function draw() {
-      app.innerHTML = '<div style="padding-top:8vh"><h1 style="text-align:center">kidtang</h1>' +
-        '<p class="muted" style="text-align:center">ใส่ PIN (' + PIN_MIN + ' หลักขึ้นไป)</p>' +
-        '<div class="dots">' + (pin ? pin.replace(/./g, '●') : '&nbsp;') + '</div>' +
-        '<p style="text-align:center;color:var(--bad);min-height:22px">' + esc(msg) + '</p>' +
-        '<div class="pinpad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 'del', 0, 'ok'].map(function (k) {
-          return '<button data-k="' + k + '">' + (k === 'del' ? '⌫' : k === 'ok' ? 'ตกลง' : k) + '</button>';
-        }).join('') + '</div>' +
-        '<p style="text-align:center"><a href="#" id="forgot">ลืม PIN</a></p></div>';
-      $$('.pinpad button').forEach(function (b) {
-        b.onclick = function () {
-          var k = b.dataset.k;
-          if (k === 'del') pin = pin.slice(0, -1);
-          else if (k === 'ok') return submit();
-          else if (pin.length < 12) pin += k;
-          msg = ''; draw();
-        };
-      });
-      $('#forgot').onclick = function (e) { e.preventDefault(); renderReset(app); };
+      $$('#slots .slot').forEach(function (s, i) { s.textContent = pin[i] || ''; s.classList.toggle('on', i < pin.length); });
+      var m = $('#lmsg');
+      m.textContent = busy ? '' : msg;
+      $('#lockload').hidden = !busy;
+    }
+    function key(k) {
+      if (busy) return;
+      if (k === 'del') pin = pin.slice(0, -1);
+      else if (pin.length < 6) pin += k;
+      msg = '';
+      draw();
+      if (navigator.vibrate) try { navigator.vibrate(8); } catch (x) {}
+      if (pin.length === 6) setTimeout(submit, 120);   // let the last digit show before checking
     }
     function submit() {
-      if (pin.length < PIN_MIN) { msg = 'PIN ต้องมีอย่างน้อย ' + PIN_MIN + ' หลัก'; return draw(); }
-      msg = 'กำลังตรวจสอบ…'; draw();
-      var p = pin; pin = '';
-      unlockWith(p, function (m) { msg = m; draw(); });
+      busy = true; draw();
+      var p = pin;
+      unlockWith(p, function (m) {
+        busy = false; pin = ''; msg = m; draw();
+        var sl = $('#slots'); sl.classList.remove('shake'); void sl.offsetWidth; sl.classList.add('shake');
+      });
     }
+    $$('#pad button').forEach(function (b) { b.onclick = function () { key(b.dataset.k); }; });
+    pressFeel($('#pad'));
+    function onKey(e) {
+      if (!$('#pad')) return document.removeEventListener('keydown', onKey);
+      if (/^\d$/.test(e.key)) key(e.key); else if (e.key === 'Backspace') key('del');
+    }
+    document.addEventListener('keydown', onKey);
+    $('#forgot').onclick = function (e) { e.preventDefault(); document.removeEventListener('keydown', onKey); renderReset(app); };
     draw();
   }
 
@@ -373,8 +395,8 @@
       '<label>ส่งรหัสไปที่อีเมลของ</label><div class="seg" id="who"><button data-v="A">' + esc(n.A) + ' (A)</button><button data-v="B">' + esc(n.B) + ' (B)</button></div>' +
       '<p></p><button class="btn" id="send">ส่งรหัส</button><p class="muted small" id="sent"></p>' +
       '<label>รหัสยืนยัน 6 หลัก</label><input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">' +
-      '<label>PIN ใหม่ (' + PIN_MIN + ' หลักขึ้นไป)</label><input id="p1" type="password" inputmode="numeric" autocomplete="new-password">' +
-      '<label>ใส่ PIN ใหม่อีกครั้ง</label><input id="p2" type="password" inputmode="numeric" autocomplete="new-password">' +
+      '<label>PIN ใหม่ (ตัวเลข 6 หลัก)</label><input id="p1" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password">' +
+      '<label>ใส่ PIN ใหม่อีกครั้ง</label><input id="p2" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password">' +
       '<p></p><button class="btn" id="ok">ตั้ง PIN ใหม่</button><p></p><button class="btn ghost" id="back">กลับ</button>';
     var who = '';
     $$('#who button').forEach(function (b) { b.onclick = function () { who = b.dataset.v; $$('#who button').forEach(function (x) { x.classList.toggle('on', x === b); }); }; });
@@ -393,7 +415,7 @@
     $('#ok').onclick = function () {
       var code = $('#code').value.trim(), p1 = $('#p1').value, p2 = $('#p2').value;
       if (!/^\d{6}$/.test(code)) return toast('ใส่รหัส 6 หลักจากอีเมล');
-      if (!/^\d+$/.test(p1) || p1.length < PIN_MIN) return toast('PIN ต้องเป็นตัวเลขอย่างน้อย ' + PIN_MIN + ' หลัก');
+      if (!/^\d{6}$/.test(p1)) return toast('PIN ต้องเป็นตัวเลข 6 หลัก');
       if (p1 !== p2) return toast('PIN ทั้งสองช่องไม่ตรงกัน');
       api('reset_verify', { code: code, new_pin: p1 }).then(function (r) {
         if (r.ok) {
@@ -1425,7 +1447,7 @@
       '<label>คนจ่ายเงิน</label><select id="r_pb"><option value="A">' + esc(n.A) + '</option><option value="B">' + esc(n.B) + '</option></select>' +
       '<p></p><button class="btn" id="r_add">เพิ่ม</button></details>' +
       '<details class="card"><summary>เปลี่ยน PIN</summary><label>PIN เดิม</label><input id="o_pin" type="password" inputmode="numeric">' +
-      '<label>PIN ใหม่ (' + PIN_MIN + ' หลักขึ้นไป)</label><input id="n_pin" type="password" inputmode="numeric"><label>ใส่ PIN ใหม่อีกครั้ง</label><input id="n_pin2" type="password" inputmode="numeric">' +
+      '<label>PIN ใหม่ (ตัวเลข 6 หลัก)</label><input id="n_pin" type="password" inputmode="numeric" maxlength="6"><label>ใส่ PIN ใหม่อีกครั้ง</label><input id="n_pin2" type="password" inputmode="numeric" maxlength="6">' +
       '<p></p><button class="btn" id="chpin">เปลี่ยน PIN</button></details>' +
       '<div class="card"><button class="btn ghost" id="lock">ล็อกตอนนี้</button><p></p><button class="btn ghost" id="reset">ล้างข้อมูลในเครื่องนี้</button>' +
       '<p class="muted small">ลิงก์ API: ' + esc(S.cfg.apiUrl.slice(0, 48)) + '…</p></div>' + nav('');
@@ -1453,7 +1475,7 @@
     };
     $('#chpin').onclick = function () {
       var o = $('#o_pin').value, p1 = $('#n_pin').value, p2 = $('#n_pin2').value;
-      if (!/^\d+$/.test(p1) || p1.length < PIN_MIN) return toast('PIN ต้องเป็นตัวเลขอย่างน้อย ' + PIN_MIN + ' หลัก');
+      if (!/^\d{6}$/.test(p1)) return toast('PIN ต้องเป็นตัวเลข 6 หลัก');
       if (p1 !== p2) return toast('PIN ใหม่สองช่องไม่ตรงกัน');
       if (!navigator.onLine) return toast('ต้องต่อเน็ตก่อน');
       api('change_pin', { old_pin: o, new_pin: p1 }).then(function (r) {

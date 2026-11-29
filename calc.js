@@ -34,7 +34,7 @@
       if (peek() === 'n') { v = tk[p++].v; }
       else if (peek() === '(') { p++; v = expr(); if (peek() !== ')') throw new Error('วงเล็บไม่ครบ'); p++; }
       else if (peek() === '-') { p++; var f = factor(); return { v: -f.v, pct: false }; }
-      else throw new Error('นิพจน์ไม่ถูกต้อง');
+      else throw new Error('สูตรไม่ถูกต้อง');
       if (peek() === '%') { p++; isPct = true; raw = v; v = v / 100; }
       return { v: v, pct: isPct, raw: raw };
     }
@@ -59,7 +59,7 @@
       return l;
     }
     var result = expr();
-    if (p < tk.length) throw new Error('นิพจน์ไม่ถูกต้อง');
+    if (p < tk.length) throw new Error('สูตรไม่ถูกต้อง');
     if (!isFinite(result)) throw new Error('คำนวณไม่ได้');
     result = Math.round(result * 100) / 100;
     if (!(result > 0)) throw new Error('จำนวนเงินต้องมากกว่า 0');
