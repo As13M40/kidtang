@@ -345,9 +345,9 @@
   }
   function renderLock(app) {
     var pin = '', msg = '', busy = false;
-    app.innerHTML = '<div class="lock"><h1>kidtang</h1><p class="muted">ใส่ PIN 6 หลัก</p>' +
+    app.innerHTML = '<div class="lock"><div class="lockhead"><h1>kidtang</h1><p class="muted">ใส่ PIN 6 หลัก</p>' +
       '<div class="slots" id="slots">' + [0, 1, 2, 3, 4, 5].map(function () { return '<span class="slot"></span>'; }).join('') + '</div>' +
-      '<div class="lockmsg" id="lmsg" role="status" aria-live="polite"></div>' +
+      '<div class="lockmsg" id="lmsg" role="status" aria-live="polite"></div></div>' +
       '<div class="pinpad" id="pad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, '', 0, 'del'].map(function (k) {
         if (k === '') return '<span></span>';
         return '<button type="button" data-k="' + k + '"' + (k === 'del' ? ' class="fn" aria-label="ลบ"' : '') + '>' + (k === 'del' ? '⌫' : k) + '</button>';

@@ -92,8 +92,12 @@ nav.tabs a { flex: 1; text-align: center; font-size: 11px; color: var(--muted); 
 nav.tabs a b { display: block; font-size: 20px; line-height: 1.2; font-weight: 400; }
 nav.tabs a.on { color: var(--brand-ink); font-weight: 600; }
 nav.tabs a.add b { background: var(--brand); color: var(--on-brand); width: 44px; height: 44px; line-height: 44px; border-radius: 50%; margin: -14px auto 0; font-size: 26px; }
-.lock { padding-top: 7vh; text-align: center; }
-.lock h1 { margin-bottom: 4px; }
+.lock { --kb: clamp(64px, min(21vw, 10.5dvh), 96px); position: fixed; inset: 0; z-index: 30; background: var(--bg); overflow: auto;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  padding: calc(4dvh + var(--safe-t)) 16px calc(2dvh + var(--safe-b)); }
+.lock .lockhead { flex: 1; display: flex; flex-direction: column; justify-content: center; min-height: 0; }
+.lock h1 { margin: 0 0 4px; font-size: clamp(24px, 4dvh, 34px); }
+.lock .muted { font-size: clamp(14px, 2.1dvh, 18px); margin: 0; }
 .slots { display: flex; justify-content: center; gap: 18px; margin: 24px auto 10px; }
 .slot { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--ink); background: transparent; transition: background-color .12s, transform .12s; }
 .slot.on { background: var(--ink); transform: scale(1.06); }
@@ -104,12 +108,12 @@ nav.tabs a.add b { background: var(--brand); color: var(--on-brand); width: 44px
 .lockload[hidden] { display: none; }
 .spin { width: 46px; height: 46px; border-radius: 50%; border: 4px solid var(--brand-soft); border-top-color: var(--brand-ink); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.pinpad { display: grid; grid-template-columns: repeat(3, 76px); justify-content: center; gap: 16px 24px; margin: 8px auto 12px; }
-.pinpad button { width: 76px; height: 76px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 30px;
+.pinpad { display: grid; grid-template-columns: repeat(3, var(--kb)); justify-content: center; gap: calc(var(--kb) * .2) calc(var(--kb) * .32); margin: 0 auto 1.5dvh; }
+.pinpad button { width: var(--kb); height: var(--kb); border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: calc(var(--kb) * .4);
   touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; transition: background .15s, transform .15s; }
-.pinpad button.fn { background: transparent; border-color: transparent; font-size: 24px; color: var(--muted); }
+.pinpad button.fn { background: transparent; border-color: transparent; font-size: calc(var(--kb) * .32); color: var(--muted); }
 .pinpad button.press, .pinpad button:active { background: var(--brand-soft); border-color: var(--brand); transform: scale(.94); transition: none; }
-.forgot { margin-top: 4px; }
+.forgot { margin: 0 0 1dvh; }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } .slots.shake { animation: none; } }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(90px + var(--safe-b)); background: var(--ink); color: var(--bg);
   padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 50; max-width: 90vw; }
