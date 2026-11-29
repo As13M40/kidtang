@@ -92,7 +92,7 @@ nav.tabs a { flex: 1; text-align: center; font-size: 11px; color: var(--muted); 
 nav.tabs a b { display: block; font-size: 20px; line-height: 1.2; font-weight: 400; }
 nav.tabs a.on { color: var(--brand-ink); font-weight: 600; }
 nav.tabs a.add b { background: var(--brand); color: var(--on-brand); width: 44px; height: 44px; line-height: 44px; border-radius: 50%; margin: -14px auto 0; font-size: 26px; }
-.lock { --kb: clamp(64px, min(21vw, 10.5dvh), 96px); position: fixed; inset: 0; z-index: 30; background: var(--bg); overflow: auto;
+.lock { --kb: clamp(58px, min(18vw, 9dvh), 80px); position: fixed; inset: 0; z-index: 30; background: var(--bg); overflow: auto;
   display: flex; flex-direction: column; align-items: center; text-align: center;
   padding: calc(4dvh + var(--safe-t)) 16px calc(2dvh + var(--safe-b)); }
 .lock .lockhead { flex: 1; display: flex; flex-direction: column; justify-content: center; min-height: 0; }
