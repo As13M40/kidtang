@@ -533,7 +533,7 @@
       '<div class="row"><select id="mm" class="grow">' + L.MON.map(function (_, i) {
         var v = ('0' + (i + 1)).slice(-2); return '<option value="' + v + '"' + (ym.slice(5) === v ? ' selected' : '') + '>' + L.thMonth('2000-' + v).split(' ')[0] + '</option>';
       }).join('') + '</select><select id="yy" class="grow">' + Object.keys(years).sort().reverse().map(function (y) {
-        return '<option value="' + y + '"' + (ym.slice(0, 4) === y ? ' selected' : '') + '>' + (Number(y) + 543) + '</option>';
+        return '<option value="' + y + '"' + (ym.slice(0, 4) === y ? ' selected' : '') + '>' + y + '</option>';
       }).join('') + '</select></div>' +
       (unfilled ? '<a href="#list" id="gofill" class="banner" style="display:block;text-decoration:none">ยังไม่ระบุคนจ่ายเงิน ' + unfilled + ' รายการ แตะเพื่อเติม</a>' : '') +
       (pendingN ? '<a href="#list" id="gopend" class="banner" style="display:block;text-decoration:none">รอยอดจริง ' + pendingN + ' รายการ (เช่น MRT) แตะเพื่อใส่ยอดจริง</a>' : '') +
@@ -611,6 +611,12 @@
     if (isCardCh(c)) return 'card';
     return c && c.kind === 'promptpay' ? 'pp' : 'other';
   }
+  var EN_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function dayLabel(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
+    return m ? (+m[3]) + ' ' + EN_MON[+m[2] - 1] + ' ' + m[1] : String(iso);
+  }
+
   function renderList(app) {
     var chs = chById(), cats = catById(), n = names(), ym = S.month, f = S.listFilter, byMonth = f !== 'unfilled' && f !== 'pending';
     var pendingN = txs().filter(L.isPending).length;
@@ -638,7 +644,7 @@
       '<div id="mview" class="swipe"><p class="muted small">' + rows.length + ' รายการ · รวม ' + money(total) + ' บาท' + (rows.length > shown.length ? ' (แสดง 300 รายการล่าสุด)' : '') +
       (byMonth ? ' · ปัดซ้าย-ขวาเพื่อเปลี่ยนเดือน' : '') + '</p>' +
       '<div class="card list">' + (shown.length ? shown.map(function (t) {
-        var day = t.date !== lastDay ? '<div class="daylabel">' + esc(String(t.date).slice(0, 10).split('-').reverse().join('-')) + '</div>' : ''; lastDay = t.date;
+        var day = t.date !== lastDay ? '<div class="daylabel">' + esc(dayLabel(t.date)) + '</div>' : ''; lastDay = t.date;
         var who = t.paid_by ? '<span class="pill ' + t.paid_by.toLowerCase() + '">' + esc(n[t.paid_by] || t.paid_by) + (isCardCh(chs[t.channel_id]) ? ' รูดบัตร' : ' จ่าย' + (L.repayOf(t) > 0 ? ' · ' + esc(n[t.paid_by === 'A' ? 'B' : 'A']) + ' คืน ' + money(L.repayOf(t)) : '')) + '</span>' : '<span class="pill warn">ยังไม่ระบุ</span>';
         return day + '<div class="item" data-id="' + esc(t.id) + '"><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + (L.isPending(t) ? ' <span class="pill warn">รอยอดจริง</span>' : '') + '</div>' +
           '<div class="muted small">' + esc(chLabel(chs[t.channel_id])) + (t.category_id && cats[t.category_id] ? ' · ' + esc(cats[t.category_id].name) : '') + ' · รอบ ' + esc(t.billing_cycle || '-') + (isMoved(t) ? ' (ย้ายรอบ)' : '') + '</div>' + who + '</div>' +

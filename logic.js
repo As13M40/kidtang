@@ -13,7 +13,7 @@
     return y + '-' + pad(m + 1);
   }
   function labelOfYm(ymStr) { return MON[Number(ymStr.slice(5, 7)) - 1] + '-' + ymStr.slice(2, 4); } // '2026-11' -> 'Nov-26'
-  function thMonth(ymStr) { return TH_MON[Number(ymStr.slice(5, 7)) - 1] + ' ' + (Number(ymStr.slice(0, 4)) + 543); }
+  function thMonth(ymStr) { return TH_MON[Number(ymStr.slice(5, 7)) - 1] + ' ' + Number(ymStr.slice(0, 4)); }
   function isCard(ch) { return !!ch && (ch.kind === 'credit_card' || ch.kind === 'cash_card'); }
 
   /** Same rule as the server: spend on/after the cycle start day goes to the next month's bill. */
