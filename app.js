@@ -638,7 +638,7 @@
       '<div id="mview" class="swipe"><p class="muted small">' + rows.length + ' รายการ · รวม ' + money(total) + ' บาท' + (rows.length > shown.length ? ' (แสดง 300 รายการล่าสุด)' : '') +
       (byMonth ? ' · ปัดซ้าย-ขวาเพื่อเปลี่ยนเดือน' : '') + '</p>' +
       '<div class="card list">' + (shown.length ? shown.map(function (t) {
-        var day = t.date !== lastDay ? '<div class="daylabel">' + esc(t.date) + '</div>' : ''; lastDay = t.date;
+        var day = t.date !== lastDay ? '<div class="daylabel">' + esc(String(t.date).slice(0, 10).split('-').reverse().join('-')) + '</div>' : ''; lastDay = t.date;
         var who = t.paid_by ? '<span class="pill ' + t.paid_by.toLowerCase() + '">' + esc(n[t.paid_by] || t.paid_by) + (isCardCh(chs[t.channel_id]) ? ' รูดบัตร' : ' จ่าย' + (L.repayOf(t) > 0 ? ' · ' + esc(n[t.paid_by === 'A' ? 'B' : 'A']) + ' คืน ' + money(L.repayOf(t)) : '')) + '</span>' : '<span class="pill warn">ยังไม่ระบุ</span>';
         return day + '<div class="item" data-id="' + esc(t.id) + '"><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + (L.isPending(t) ? ' <span class="pill warn">รอยอดจริง</span>' : '') + '</div>' +
           '<div class="muted small">' + esc(chLabel(chs[t.channel_id])) + (t.category_id && cats[t.category_id] ? ' · ' + esc(cats[t.category_id].name) : '') + ' · รอบ ' + esc(t.billing_cycle || '-') + (isMoved(t) ? ' (ย้ายรอบ)' : '') + '</div>' + who + '</div>' +
