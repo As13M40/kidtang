@@ -272,3 +272,8 @@ details > summary { cursor: pointer; color: var(--brand-ink); font-size: 14px; p
 .chk-line { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; font-size: 15px; cursor: pointer; }
 .chk-line input { width: 20px; height: 20px; margin: 2px 0 0; flex: 0 0 auto; accent-color: var(--brand); }
 .chk-line .small { display: block; }
+
+/* transaction list: one card per day with the day's total */
+.daybox { padding-top: 8px; }
+.daybox .daylabel { display: flex; justify-content: space-between; align-items: center; background: none; color: var(--brand-ink); border-radius: 0; padding: 0 0 6px; margin: 0; border-bottom: 1px solid var(--line); }
+.daybox .daysum { font-weight: 600; font-size: 13px; }

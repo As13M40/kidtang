@@ -643,13 +643,18 @@
       '<input id="q" placeholder="ค้นหารายการ" value="' + esc(S.listQuery) + '" style="margin-top:8px">' +
       '<div id="mview" class="swipe"><p class="muted small">' + rows.length + ' รายการ · รวม ' + money(total) + ' บาท' + (rows.length > shown.length ? ' (แสดง 300 รายการล่าสุด)' : '') +
       (byMonth ? ' · ปัดซ้าย-ขวาเพื่อเปลี่ยนเดือน' : '') + '</p>' +
-      '<div class="card list">' + (shown.length ? shown.map(function (t) {
-        var day = t.date !== lastDay ? '<div class="daylabel">' + esc(dayLabel(t.date)) + '</div>' : ''; lastDay = t.date;
+      (shown.length ? shown.map(function (t, i) {
+        var day = '';
+        if (t.date !== lastDay) {
+          var dsum = 0; shown.forEach(function (x) { if (x.date === t.date) dsum += Number(x.amount) || 0; });
+          day = (i ? '</div>' : '') + '<div class="card list daybox"><div class="daylabel row between"><span>' + esc(dayLabel(t.date)) + '</span><span class="daysum">รวม ' + money(dsum) + ' บาท</span></div>';
+        }
+        lastDay = t.date;
         var who = t.paid_by ? '<span class="pill ' + t.paid_by.toLowerCase() + '">' + esc(n[t.paid_by] || t.paid_by) + (isCardCh(chs[t.channel_id]) ? ' รูดบัตร' : ' จ่าย' + (L.repayOf(t) > 0 ? ' · ' + esc(n[t.paid_by === 'A' ? 'B' : 'A']) + ' คืน ' + money(L.repayOf(t)) : '')) + '</span>' : '<span class="pill warn">ยังไม่ระบุ</span>';
         return day + '<div class="item" data-id="' + esc(t.id) + '"><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + (L.isPending(t) ? ' <span class="pill warn">รอยอดจริง</span>' : '') + '</div>' +
           '<div class="muted small">' + esc(chLabel(chs[t.channel_id])) + (t.category_id && cats[t.category_id] ? ' · ' + esc(cats[t.category_id].name) : '') + ' · รอบ ' + esc(t.billing_cycle || '-') + (isMoved(t) ? ' (ย้ายรอบ)' : '') + '</div>' + who + '</div>' +
           '<div class="num">' + (L.isPending(t) ? '~' : '') + money(t.amount) + '</div></div>';
-      }).join('') : '<p class="muted">ไม่มีรายการ</p>') + '</div></div>' + nav('list');
+      }).join('') + '</div>' : '<div class="card list"><p class="muted">ไม่มีรายการ</p></div>') + '</div>' + nav('list');
     $$('.seg button[data-f]').forEach(function (b) { b.onclick = function () { S.listFilter = b.dataset.f; render(); }; });
     $$('.chips button[data-type]').forEach(function (b) { b.onclick = function () { S.listType = b.dataset.type; render(); }; });
     function setMonth(m) { S.swipeIn = m > ym ? 1 : m < ym ? -1 : 0; S.month = m; render(); }
