@@ -165,3 +165,11 @@ assert.strictEqual(L.spayRemaining(1000, 3, [1]), 666.67);
 assert.strictEqual(L.spayRemaining(1000, 3, [1, 2, 3]), 0);
 assert.strictEqual(L.spayRemaining(1000, 3, []), 1000);
 console.log('spaylater paid tests passed');
+// Spaylater never creates an amount owed between the two people
+{
+  const chs = { sp: { id: 'sp', kind: 'spaylater', settle_rule: 'owe' }, pp: { id: 'pp', kind: 'promptpay', settle_rule: 'owe' } };
+  const txs = [{ channel_id: 'sp', paid_by: 'A', amount: 900, split_a_pct: 50 }, { channel_id: 'pp', paid_by: 'A', amount: 100, split_a_pct: 50 }];
+  assert.strictEqual(L.oweDetail(txs, chs, []).bOwesA, 50);
+  assert.strictEqual(L.owe(txs, chs, []).aOwesB, -50);
+}
+console.log('spaylater no-debt tests passed');

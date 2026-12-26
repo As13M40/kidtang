@@ -77,7 +77,7 @@
     var aOwesB = 0, skipped = 0;
     txs.forEach(function (t) {
       var ch = chById[t.channel_id];
-      if (!ch || ch.settle_rule === 'card_split') return;
+      if (!ch || ch.settle_rule === 'card_split' || ch.kind === 'spaylater') return;
       if (!hasPayer(t)) { skipped++; return; }
       var back = repayOf(t);
       if (t.paid_by === 'B') aOwesB += back; else aOwesB -= back;
@@ -99,7 +99,7 @@
     var r = { bOwesA: 0, aOwesB: 0, itemsBOwesA: [], itemsAOwesB: [], sentBA: 0, sentAB: 0, repays: [], skipped: 0 };
     txs.forEach(function (t) {
       var ch = chById[t.channel_id];
-      if (!ch || ch.settle_rule === 'card_split') return;
+      if (!ch || ch.settle_rule === 'card_split' || ch.kind === 'spaylater') return;
       if (!hasPayer(t)) { r.skipped++; return; }
       var back = repayOf(t);
       if (!back) return;

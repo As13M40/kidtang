@@ -1226,7 +1226,7 @@
       var c = chById()[$('#ch').value], h = $('#pbh'), card = isCardCh(c), other = paidBy === 'A' ? 'B' : 'A';
       $('#pbl').textContent = card ? 'คนรูดบัตร' : 'คนจ่ายเงิน';
       h.textContent = card && paidBy ? n[paidBy] + ' ชำระยอดนี้เองในบิล ' + chLabel(c) : '';
-      $('#rpw').hidden = !c || card || !paidBy;
+      $('#rpw').hidden = !c || card || c.kind === 'spaylater' || !paidBy;
       if (paidBy) $('#rpl').textContent = 'จำนวนที่ ' + n[other] + ' ต้องจ่ายคืน ' + n[paidBy];
     }
     // Spaylater: pick 1-5 monthly instalments and write the pay cycle yourself
@@ -1292,10 +1292,10 @@
       if (!desc) return toast('ใส่ชื่อรายการ');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast('เลือกวันที่');
       if (!ch) return toast('เลือกว่าจ่ายผ่านอะไร');
-      var card = isCardCh(chById()[ch]);
+      var card = isCardCh(chById()[ch]), spay = (chById()[ch] || {}).kind === 'spaylater';
       if (!paidBy) return toast(card ? 'เลือกคนรูดบัตร' : 'เลือกคนจ่ายเงิน');
       var repay = 0;
-      if (!card) {
+      if (!card && !spay) {
         try { repay = evalBox(rp); } catch (e) { repay = NaN; }
         if (!isFinite(repay) || repay < 0) return toast('จำนวนที่ต้องจ่ายคืนไม่ถูกต้อง');
         repay = Math.round(repay * 100) / 100;
@@ -1303,7 +1303,7 @@
       }
       var data = { date: date, description: desc, amount: amount, amount_expr: expr,
         category_id: $('#cat').value, channel_id: ch, paid_by: paidBy,
-        split_a_pct: card ? (paidBy === 'A' ? 100 : 0) : L.splitFromRepay(paidBy, Math.abs(amount), repay), note: $('#note').value.trim(),
+        split_a_pct: card || spay ? (paidBy === 'A' ? 100 : 0) : L.splitFromRepay(paidBy, Math.abs(amount), repay), note: $('#note').value.trim(),
         billing_cycle: card ? $('#bc').value : '', amount_pending: pend ? true : '' };
       var chRow = chById()[ch];
       data.installments = chRow && chRow.kind === 'spaylater' ? spN : '';
