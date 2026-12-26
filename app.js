@@ -936,25 +936,32 @@
     }).join('') + '</div>' : '';
     var spay = txs().filter(function (t) { return Number(t.installments) > 0 && (chs[t.channel_id] || {}).kind === 'spaylater'; })
       .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
-    var spHtml = spay.length ? '<div class="card"><h2 style="margin-top:0">Spaylater ผ่อนชำระ</h2>' + spay.map(function (t) {
+    function spItem(t) {
       var k = Number(t.installments), pc = /^\d{4}-\d{2}-\d{2}$/.test(String(t.pay_cycle || '')) ? t.pay_cycle : '';
       var paid = L.paidList(t.installments_paid, k), left = L.spayRemaining(t.amount, k, paid), chips = '';
-      for (var q = 1; q <= k; q++) chips += '<button type="button" class="chk' + (paid.indexOf(q) >= 0 ? ' on' : '') + '" data-spt="' + esc(t.id) + '" data-q="' + q + '" aria-label="งวดที่ ' + q + '">' + (paid.indexOf(q) >= 0 ? '✓' : q) + '</button> ';
-      return '<div class="item" style="display:block"><div class="row between"><b>' + esc(t.description) + '</b><b class="num">' + money(t.amount) + '</b></div>' +
+      for (var q = 1; q <= k; q++) chips += '<button type="button" class="chk spchk' + (paid.indexOf(q) >= 0 ? ' on' : '') + '" data-spt="' + esc(t.id) + '" data-q="' + q + '" aria-label="งวดที่ ' + q + '">' + (paid.indexOf(q) >= 0 ? '✓' : q) + '</button> ';
+      return '<div class="item spitem"><div class="row between"><b>' + esc(t.description) + '</b><b class="num">' + money(t.amount) + '</b></div>' +
         '<div class="muted small">' + shortDate(t.date) + ' · ผ่อน ' + k + ' เดือน · งวดละ ' + money(L.installmentOf(t.amount, k)) + ' · ' + esc(n[t.paid_by] || '') + '</div>' +
         '<div class="row between" style="margin-top:6px"><span class="small muted">จ่ายแล้ว ' + paid.length + '/' + k + ' งวด (แตะเพื่อติ๊ก)</span><b class="num">' + (left > 0 ? 'ค้าง ' + money(left) : '<span class="muted">จ่ายครบ</span>') + '</b></div>' +
         '<div style="margin-top:4px">' + chips + '</div>' +
-        '<label class="small muted">รอบจ่าย</label><input type="date" data-spc="' + esc(t.id) + '" value="' + esc(pc) + '"></div>';
-    }).join('') + payToHtml(chs[spay[0].channel_id]) + '</div>' : '';
-    app.innerHTML = header('ยอดค้าง') + odHtml + spHtml +
+        '<label class="small muted">รอบจ่าย</label><input type="date" class="spdate" data-spc="' + esc(t.id) + '" value="' + esc(pc) + '"></div>';
+    }
+    function spDone(t) { var k = Number(t.installments); return L.spayRemaining(t.amount, k, L.paidList(t.installments_paid, k)) <= 0; }
+    var spOpen = spay.filter(function (t) { return !spDone(t); }), spClosed = spay.filter(spDone);
+    var tabsHtml = '<div class="seg">' + OWE_GROUPS.concat([['spay', 'Spaylater']]).map(function (x) { return '<button data-g="' + x[0] + '" class="' + (g === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>';
+    var tabBody = g === 'spay'
+      ? '<p class="muted small">แตะเลขงวดเพื่อติ๊กว่าจ่ายแล้ว ติ๊กครบแล้วรายการจะพับเก็บ</p>' +
+        '<div class="card list">' + (spOpen.length ? spOpen.map(spItem).join('') : '<p class="muted">ไม่มียอดค้าง Spaylater</p>') + '</div>' +
+        (spClosed.length ? '<details class="card"><summary>จ่ายครบแล้ว (' + spClosed.length + ')</summary><div class="list">' + spClosed.map(spItem).join('') + '</div></details>' : '')
+      : '<p class="muted small">แตะวงกลมเพื่อปิดยอด แตะรายการเพื่อดูรายละเอียดหรือบันทึกการจ่าย</p>' +
+        '<div class="card list">' + (open.length ? open.map(item).join('') : '<p class="muted">ไม่มียอดค้างในหมวดนี้</p>') + '</div>' +
+        (closed.length ? '<details class="card"><summary>ปิดยอดแล้ว (' + closed.length + ')</summary><div class="list">' + closed.map(item).join('') + '</div></details>' : '') +
+        '<p></p><button class="btn" id="d_new">+ เพิ่มยอดค้าง</button>';
+    app.innerHTML = header('ยอดค้าง') + odHtml +
       '<div class="card">' + (summary || '<p class="muted">ไม่มียอดค้าง</p>') +
       (liveAmt > 0 ? '<a class="row between small plain" href="#settle" style="margin-top:8px"><span class="muted">+ ยอดจากรายการ PromptPay ในแอป (' + esc(n[liveDebtor]) + ' ต้องคืน)</span><span class="num">' + money(liveAmt) + ' ›</span></a>' : '') +
       (chLines ? '<div class="sep"></div>' + chLines : '') + '</div>' +
-      '<div class="seg">' + OWE_GROUPS.map(function (x) { return '<button data-g="' + x[0] + '" class="' + (g === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>' +
-      '<p class="muted small">แตะวงกลมเพื่อปิดยอด แตะรายการเพื่อดูรายละเอียดหรือบันทึกการจ่าย</p>' +
-      '<div class="card list">' + (open.length ? open.map(item).join('') : '<p class="muted">ไม่มียอดค้างในหมวดนี้</p>') + '</div>' +
-      (closed.length ? '<details class="card"><summary>ปิดยอดแล้ว (' + closed.length + ')</summary><div class="list">' + closed.map(item).join('') + '</div></details>' : '') +
-      '<p></p><button class="btn" id="d_new">+ เพิ่มยอดค้าง</button>' + nav('owe');
+      tabsHtml + tabBody + nav('owe');
     $$('.seg button[data-g]').forEach(function (b) { b.onclick = function () { S.oweTab = b.dataset.g; render(); }; });
     $$('[data-debt]').forEach(function (el) { el.onclick = function () { location.hash = '#debt/' + el.dataset.debt; }; });
     $$('[data-tick]').forEach(function (b) {
@@ -978,7 +985,7 @@
       };
     });
     $$('[data-spc]').forEach(function (el) { el.onchange = function () { enqueue({ op: 'tx_update', id: el.dataset.spc, data: { pay_cycle: el.value } }); toast(el.value ? 'บันทึกรอบจ่ายแล้ว' : 'ล้างรอบจ่ายแล้ว'); }; });
-    $('#d_new').onclick = function () { location.hash = '#debtedit/new'; };
+    if ($('#d_new')) $('#d_new').onclick = function () { location.hash = '#debtedit/new'; };
     $$('[data-odpay]').forEach(function (b) {
       b.onclick = function () {
         var who = b.dataset.odpay, amt = Number(b.dataset.amt);

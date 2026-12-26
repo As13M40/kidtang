@@ -277,3 +277,9 @@ details > summary { cursor: pointer; color: var(--brand-ink); font-size: 14px; p
 .daybox { padding-top: 8px; }
 .daybox .daylabel { display: flex; justify-content: space-between; align-items: center; background: none; color: var(--brand-ink); border-radius: 0; padding: 0 0 6px; margin: 0; border-bottom: 1px solid var(--line); }
 .daybox .daysum { font-weight: 600; font-size: 13px; }
+
+/* Spaylater list in the outstanding tab: iOS date inputs ignore width unless reset */
+.list .item.spitem { display: block; cursor: default; }
+input[type=date] { display: block; width: 100%; max-width: 100%; min-width: 0; -webkit-appearance: none; appearance: none; }
+.spchk { width: 34px; height: 34px; margin: 0 4px 0 0; color: var(--ink, inherit); }
+.spchk.on { color: var(--on-brand); }
