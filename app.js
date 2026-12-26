@@ -940,19 +940,32 @@
       var k = Number(t.installments), pc = /^\d{4}-\d{2}-\d{2}$/.test(String(t.pay_cycle || '')) ? t.pay_cycle : '';
       var paid = L.paidList(t.installments_paid, k), left = L.spayRemaining(t.amount, k, paid), chips = '';
       for (var q = 1; q <= k; q++) chips += '<button type="button" class="chk spchk' + (paid.indexOf(q) >= 0 ? ' on' : '') + '" data-spt="' + esc(t.id) + '" data-q="' + q + '" aria-label="งวดที่ ' + q + '">' + (paid.indexOf(q) >= 0 ? '✓' : q) + '</button> ';
-      return '<div class="item spitem"><div class="row between"><b>' + esc(t.description) + '</b><b class="num">' + money(t.amount) + '</b></div>' +
+      var dl = '<label class="spdl' + (pc ? '' : ' none') + '">' + (pc ? 'รอบจ่าย ' + esc(dayLabel(pc)) : '+ เลือกรอบจ่าย') +
+        '<input type="date" class="spdate" data-spc="' + esc(t.id) + '" value="' + esc(pc) + '" aria-label="รอบจ่าย"></label>';
+      return '<div class="item spitem">' + dl + '<div class="row between"><b>' + esc(t.description) + '</b><b class="num">' + money(t.amount) + '</b></div>' +
         '<div class="muted small">' + shortDate(t.date) + ' · ผ่อน ' + k + ' เดือน · งวดละ ' + money(L.installmentOf(t.amount, k)) + ' · ' + esc(n[t.paid_by] || '') + '</div>' +
         '<div class="row between" style="margin-top:6px"><span class="small muted">จ่ายแล้ว ' + paid.length + '/' + k + ' งวด (แตะเพื่อติ๊ก)</span><b class="num">' + (left > 0 ? 'ค้าง ' + money(left) : '<span class="muted">จ่ายครบ</span>') + '</b></div>' +
-        '<div style="margin-top:4px">' + chips + '</div>' +
-        '<label class="small muted">รอบจ่าย</label><input type="date" class="spdate" data-spc="' + esc(t.id) + '" value="' + esc(pc) + '"></div>';
+        '<div style="margin-top:4px">' + chips + '</div></div>';
     }
     function spDone(t) { var k = Number(t.installments); return L.spayRemaining(t.amount, k, L.paidList(t.installments_paid, k)) <= 0; }
+    function spKey(t) { return /^\d{4}-\d{2}-\d{2}$/.test(String(t.pay_cycle || '')) ? t.pay_cycle : ''; }
+    function spGroups(list) {
+      var sorted = list.slice().sort(function (a, b) {
+        var x = spKey(a) || '9999', y = spKey(b) || '9999';
+        return x < y ? -1 : x > y ? 1 : (a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+      }), out = [], last = null;
+      sorted.forEach(function (t) {
+        if (last === null || last.key !== spKey(t)) { last = { key: spKey(t), items: [] }; out.push(last); }
+        last.items.push(t);
+      });
+      return out.map(function (g2) { return '<div class="card list">' + g2.items.map(spItem).join('') + '</div>'; }).join('');
+    }
     var spOpen = spay.filter(function (t) { return !spDone(t); }), spClosed = spay.filter(spDone);
     var tabsHtml = '<div class="seg">' + OWE_GROUPS.concat([['spay', 'Spaylater']]).map(function (x) { return '<button data-g="' + x[0] + '" class="' + (g === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>';
     var tabBody = g === 'spay'
       ? '<p class="muted small">แตะเลขงวดเพื่อติ๊กว่าจ่ายแล้ว ติ๊กครบแล้วรายการจะพับเก็บ</p>' +
-        '<div class="card list">' + (spOpen.length ? spOpen.map(spItem).join('') : '<p class="muted">ไม่มียอดค้าง Spaylater</p>') + '</div>' +
-        (spClosed.length ? '<details class="card"><summary>จ่ายครบแล้ว (' + spClosed.length + ')</summary><div class="list">' + spClosed.map(spItem).join('') + '</div></details>' : '')
+        (spOpen.length ? spGroups(spOpen) : '<div class="card"><p class="muted">ไม่มียอดค้าง Spaylater</p></div>') +
+        (spClosed.length ? '<details class="card"><summary>จ่ายครบแล้ว (' + spClosed.length + ')</summary>' + spGroups(spClosed) + '</details>' : '')
       : '<p class="muted small">แตะวงกลมเพื่อปิดยอด แตะรายการเพื่อดูรายละเอียดหรือบันทึกการจ่าย</p>' +
         '<div class="card list">' + (open.length ? open.map(item).join('') : '<p class="muted">ไม่มียอดค้างในหมวดนี้</p>') + '</div>' +
         (closed.length ? '<details class="card"><summary>ปิดยอดแล้ว (' + closed.length + ')</summary><div class="list">' + closed.map(item).join('') + '</div></details>' : '') +

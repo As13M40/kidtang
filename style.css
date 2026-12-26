@@ -283,3 +283,8 @@ details > summary { cursor: pointer; color: var(--brand-ink); font-size: 14px; p
 input[type=date] { display: block; width: 100%; max-width: 100%; min-width: 0; -webkit-appearance: none; appearance: none; }
 .spchk { width: 34px; height: 34px; margin: 0 4px 0 0; color: var(--ink, inherit); }
 .spchk.on { color: var(--on-brand); }
+
+/* Spaylater pay date: small label top-left, no box; the transparent date input sits on top so a tap opens the calendar */
+.spdl { position: relative; display: inline-block; font-size: 12px; font-weight: 700; color: var(--brand); margin-bottom: 2px; }
+.spdl.none { font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.spdl input.spdate { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; padding: 0; border: 0; cursor: pointer; }
