@@ -165,6 +165,9 @@
     return out.sort(function (x, y) { return x.bill.due < y.bill.due ? -1 : x.bill.due > y.bill.due ? 1 : 0; });
   }
 
+  /** One monthly instalment of a Spaylater purchase split over n months (1-5), 2 decimals. */
+  function installmentOf(amount, n) { n = Math.max(1, Math.floor(Number(n)) || 1); return r2((Number(amount) || 0) / n); }
+
   /** Amount is a placeholder until the real one shows on the statement (e.g. MRT taps that only show a 1 baht hold). */
   function isPending(t) { return t.amount_pending === true || t.amount_pending === 'TRUE' || t.amount_pending === 'true'; }
   /** Best guess for a pending item: the latest confirmed amount with the same description (same channel first). */
@@ -236,7 +239,7 @@
     return { used: r2(used), limit: limit, left: r2(limit - used), members: members };
   }
 
-  var api = { MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, thMonth: thMonth, isCard: isCard,
+  var api = { installmentOf: installmentOf, MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, thMonth: thMonth, isCard: isCard,
     billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, splitA: splitA, repayOf: repayOf, splitFromRepay: splitFromRepay, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
     oweDetail: oweDetail, isPending: isPending, estimateFor: estimateFor, overdueBills: overdueBills, isCycle: isCycle, shiftCycle: shiftCycle, ymOfCycle: ymOfCycle, dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KTLogic = api;

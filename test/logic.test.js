@@ -154,3 +154,8 @@ console.log('overdue tests passed');
   assert.deepStrictEqual([b.total, b.pending], [27, 1]);
 }
 console.log('pending amount tests passed');
+// Spaylater instalments (1-5 months)
+assert.strictEqual(L.installmentOf(1000, 3), 333.33);
+assert.strictEqual(L.installmentOf(1000, 1), 1000);
+assert.strictEqual(L.installmentOf(500, 0), 500);
+console.log('spaylater tests passed');

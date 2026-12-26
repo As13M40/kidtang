@@ -652,7 +652,7 @@
         lastDay = t.date;
         var who = t.paid_by ? '<span class="pill ' + t.paid_by.toLowerCase() + '">' + esc(n[t.paid_by] || t.paid_by) + (isCardCh(chs[t.channel_id]) ? ' รูดบัตร' : ' จ่าย' + (L.repayOf(t) > 0 ? ' · ' + esc(n[t.paid_by === 'A' ? 'B' : 'A']) + ' คืน ' + money(L.repayOf(t)) : '')) + '</span>' : '<span class="pill warn">ยังไม่ระบุ</span>';
         return day + '<div class="item" data-id="' + esc(t.id) + '"><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + (L.isPending(t) ? ' <span class="pill warn">รอยอดจริง</span>' : '') + '</div>' +
-          '<div class="muted small">' + esc(chLabel(chs[t.channel_id])) + (t.category_id && cats[t.category_id] ? ' · ' + esc(cats[t.category_id].name) : '') + ' · รอบ ' + esc(t.billing_cycle || '-') + (isMoved(t) ? ' (ย้ายรอบ)' : '') + '</div>' + who + '</div>' +
+          '<div class="muted small">' + esc(chLabel(chs[t.channel_id])) + (t.category_id && cats[t.category_id] ? ' · ' + esc(cats[t.category_id].name) : '') + (Number(t.installments) > 0 ? ' · ผ่อน ' + Number(t.installments) + ' เดือน (งวดละ ' + money(L.installmentOf(t.amount, t.installments)) + ')' + (t.pay_cycle ? ' · รอบจ่าย ' + esc(t.pay_cycle) : '') : ' · รอบ ' + esc(t.billing_cycle || '-') + (isMoved(t) ? ' (ย้ายรอบ)' : '')) + '</div>' + who + '</div>' +
           '<div class="num">' + (L.isPending(t) ? '~' : '') + money(t.amount) + '</div></div>';
       }).join('') + '</div>' : '<div class="card list"><p class="muted">ไม่มีรายการ</p></div>') + '</div>' + nav('list');
     $$('.seg button[data-f]').forEach(function (b) { b.onclick = function () { S.listFilter = b.dataset.f; render(); }; });
@@ -671,7 +671,7 @@
   var H_VERB = { add: 'เพิ่ม', edit: 'แก้ไข', 'delete': 'ลบ', stop: 'หยุด', close: 'ปิดยอด', reopen: 'เปิดยอดอีกครั้ง' };
   var H_ENT = { tx: 'รายการ', settle: 'การโอน', rec: 'รายการประจำ', ch: 'ช่องทางจ่าย', debt: 'ยอดค้าง', inst: 'การจ่ายยอดค้าง' };
   var H_FIELD = { date: 'วันที่', description: 'ชื่อรายการ', amount: 'จำนวนเงิน', category_id: 'หมวดหมู่', channel_id: 'จ่ายผ่าน',
-    paid_by: 'คนจ่ายเงิน', repay: 'ยอดจ่ายคืน', billing_cycle: 'รอบบิล', amount_pending: 'รอยอดจริง', note: 'โน้ต', bucket_id: 'กลุ่ม', receipt_url: 'ใบเสร็จ',
+    paid_by: 'คนจ่ายเงิน', repay: 'ยอดจ่ายคืน', billing_cycle: 'รอบบิล', installments: 'ผ่อน (เดือน)', pay_cycle: 'รอบจ่าย', amount_pending: 'รอยอดจริง', note: 'โน้ต', bucket_id: 'กลุ่ม', receipt_url: 'ใบเสร็จ',
     name: 'ชื่อ', kind: 'ประเภท', last4: 'เลขท้ายบัตร', credit_limit: 'วงเงิน', limit_group: 'กลุ่มวงเงิน', cycle_start_day: 'วันตัดรอบ', due_day: 'วันครบกำหนด',
     pay_to_bank: 'ธนาคาร', pay_to_account: 'เลขบัญชี', color: 'สี', active: 'ใช้งาน', principal: 'ยอดเงิน', monthly_payment: 'เดือนละ',
     total_installments: 'จำนวนงวด', interest_rate: 'ดอกเบี้ย %', group: 'หมวด', debtor: 'คนจ่าย', creditor: 'จ่ายคืนให้', status: 'สถานะ', sort_order: 'ลำดับ' };
@@ -741,7 +741,7 @@
   }
 
   // ---- payment channels (cards, PromptPay, bank transfer ...)
-  var CH_KIND = { credit_card: 'บัตรเครดิต', cash_card: 'บัตรกดเงินสด', promptpay: 'PromptPay', bank_transfer: 'โอนบัญชี', cash: 'เงินสด', other: 'อื่นๆ' };
+  var CH_KIND = { credit_card: 'บัตรเครดิต', cash_card: 'บัตรกดเงินสด', promptpay: 'PromptPay', spaylater: 'Spaylater (ผ่อนชำระ)', bank_transfer: 'โอนบัญชี', cash: 'เงินสด', other: 'อื่นๆ' };
   var CARD_COLORS = ['#1d3557', '#9b2226', '#2d6a4f', '#5a189a', '#8a6d1d', '#222222', '#0f766e', '#c2456c'];
   // card looks drawn in CSS (stored in the channel's colour field as 'd:<id>')
   var CARD_DESIGNS = {
@@ -1101,6 +1101,10 @@
       '<label>จ่ายผ่าน</label><select id="ch"><option value="">— เลือก —</option>' + activeChannels().map(function (c) {
         return '<option value="' + esc(c.id) + '"' + (c.id === v.channel_id ? ' selected' : '') + '>' + esc(chLabel(c)) + '</option>';
       }).join('') + '</select>' +
+      '<div id="spw" hidden><label>ผ่อนชำระ</label><select id="sp_n">' + [1, 2, 3, 4, 5].map(function (k) {
+        return '<option value="' + k + '"' + (Number(v.installments) === k ? ' selected' : '') + '>' + k + ' เดือน</option>';
+      }).join('') + '</select><div class="muted small" id="sp_each" style="margin-top:4px"></div>' +
+      '<label>รอบจ่าย (บันทึกเอง)</label><input id="sp_cycle" value="' + esc(v.pay_cycle) + '" placeholder="เช่น ทุกวันที่ 5 หรือ 5 ม.ค. - 5 พ.ค." autocomplete="off"></div>' +
       '<div id="bcw" hidden><label>รอบบิล</label><select id="bc"></select>' +
       '<div class="muted small" style="margin-top:4px">ปกติคิดจากวันตัดรอบโดยประมาณ ถ้าบิลจริงตัดต่างไป เลือกรอบเองได้</div></div>' +
       '<label id="pbl">คนจ่ายเงิน</label><div class="seg" id="pb"><button type="button" data-v="A" class="' + (v.paid_by === 'A' ? 'on' : '') + '">' + esc(n.A) + '</button>' +
@@ -1201,6 +1205,16 @@
       $('#rpw').hidden = !c || card || !paidBy;
       if (paidBy) $('#rpl').textContent = 'จำนวนที่ ' + n[other] + ' ต้องจ่ายคืน ' + n[paidBy];
     }
+    // Spaylater: pick 1-5 monthly instalments and write the pay cycle yourself
+    function spayInfo() {
+      var c = chById()[$('#ch').value], on = !!c && c.kind === 'spaylater';
+      $('#spw').hidden = !on;
+      if (!on) return;
+      var a = 0; try { a = C.evaluate(clean(amt)); } catch (e) {}
+      var k = Number($('#sp_n').value) || 1;
+      $('#sp_each').textContent = a > 0 ? 'งวดละ ~' + money(L.installmentOf(a, k)) + ' บาท x ' + k + ' งวด' : '';
+    }
+    $('#ch').addEventListener('change', spayInfo); $('#sp_n').onchange = spayInfo; amt.addEventListener('input', spayInfo); spayInfo();
     $('#ch').addEventListener('change', payerHint); payerHint();
     // billing cycle: auto from the cut day, or moved one cycle back/forward (real cut dates vary by a day or two)
     var bcPick = t && isMoved(t) ? t.billing_cycle : '';
@@ -1265,6 +1279,9 @@
         category_id: $('#cat').value, channel_id: ch, paid_by: paidBy,
         split_a_pct: card ? (paidBy === 'A' ? 100 : 0) : L.splitFromRepay(paidBy, Math.abs(amount), repay), note: $('#note').value.trim(),
         billing_cycle: card ? $('#bc').value : '', amount_pending: pend ? true : '' };
+      var chRow = chById()[ch];
+      data.installments = chRow && chRow.kind === 'spaylater' ? Number($('#sp_n').value) || 1 : '';
+      data.pay_cycle = chRow && chRow.kind === 'spaylater' ? $('#sp_cycle').value.trim() : '';
       if ($('#cat').value) { lastCh[$('#cat').value] = ch; LS.set('kt_lastch', lastCh); }
       enqueue({ op: t ? 'tx_update' : 'tx_add', id: t ? t.id : newId('tx_'), data: data });
       if (S.afterSave) { S.afterSave(); S.afterSave = null; }

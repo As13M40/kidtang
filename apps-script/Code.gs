@@ -22,7 +22,7 @@ var HISTORY_SEND = 300; // newest entries sent to the app on bootstrap
 
 var CH_FIELDS = ['name', 'kind', 'owner', 'last4', 'limit_group', 'credit_limit', 'cycle_start_day', 'due_day', 'due_month_offset',
   'pay_to_bank', 'pay_to_account', 'sort_order', 'color'];
-var CH_KINDS = ['credit_card', 'cash_card', 'promptpay', 'bank_transfer', 'cash', 'other'];
+var CH_KINDS = ['credit_card', 'cash_card', 'promptpay', 'spaylater', 'bank_transfer', 'cash', 'other'];
 var DEBT_FIELDS = ['name', 'group', 'channel_id', 'debtor', 'creditor', 'principal', 'interest_rate', 'monthly_payment',
   'total_installments', 'start_date', 'note', 'status', 'sort_order'];
 var DEBT_HEAD = ['id'].concat(DEBT_FIELDS, ['created_at']);
@@ -30,7 +30,7 @@ var INST_FIELDS = ['debt_id', 'date', 'amount', 'principal_part', 'interest_part
 var INST_HEAD = ['id'].concat(INST_FIELDS, ['created_at', 'deleted_at']);
 
 var TX_FIELDS = ['date', 'description', 'amount', 'category_id', 'channel_id', 'paid_by', 'split_a_pct',
-  'billing_cycle', 'bucket_id', 'note', 'receipt_url', 'amount_expr', 'amount_pending'];
+  'billing_cycle', 'bucket_id', 'note', 'receipt_url', 'amount_expr', 'amount_pending', 'installments', 'pay_cycle'];
 
 // ---------------------------------------------------------------- web app entry
 
@@ -468,7 +468,7 @@ function batch_(ops) {
   try {
     var channels = table_('Channels');
     if (ops.some(function (op) { return op.op === 'settle_delete'; })) ensureCols_('Settlements', ['deleted_at']);
-    if (ops.some(function (op) { return /^tx_(add|update)$/.test(op.op) && op.data && op.data.amount_pending !== undefined; })) ensureCols_('Transactions', ['amount_pending']);
+    if (ops.some(function (op) { return /^tx_(add|update)$/.test(op.op) && op.data && (op.data.amount_pending !== undefined || op.data.installments !== undefined || op.data.pay_cycle !== undefined); })) ensureCols_('Transactions', ['amount_pending', 'installments', 'pay_cycle']);
     if (ops.some(function (op) { return /^(ch|debt|inst)_/.test(op.op); })) {
       ensureCols_('Channels', ['color']);
       ensureCols_('Debts', DEBT_HEAD);
