@@ -652,7 +652,7 @@
         lastDay = t.date;
         var who = t.paid_by ? '<span class="pill ' + t.paid_by.toLowerCase() + '">' + esc(n[t.paid_by] || t.paid_by) + (isCardCh(chs[t.channel_id]) ? ' รูดบัตร' : ' จ่าย' + (L.repayOf(t) > 0 ? ' · ' + esc(n[t.paid_by === 'A' ? 'B' : 'A']) + ' คืน ' + money(L.repayOf(t)) : '')) + '</span>' : '<span class="pill warn">ยังไม่ระบุ</span>';
         return day + '<div class="item" data-id="' + esc(t.id) + '"><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + (L.isPending(t) ? ' <span class="pill warn">รอยอดจริง</span>' : '') + '</div>' +
-          '<div class="muted small">' + esc(chLabel(chs[t.channel_id])) + (t.category_id && cats[t.category_id] ? ' · ' + esc(cats[t.category_id].name) : '') + (Number(t.installments) > 0 ? ' · ผ่อน ' + Number(t.installments) + ' เดือน (งวดละ ' + money(L.installmentOf(t.amount, t.installments)) + ')' + (t.pay_cycle ? ' · รอบจ่าย ' + esc(t.pay_cycle) : '') : ' · รอบ ' + esc(t.billing_cycle || '-') + (isMoved(t) ? ' (ย้ายรอบ)' : '')) + '</div>' + who + '</div>' +
+          '<div class="muted small">' + esc(chLabel(chs[t.channel_id])) + (t.category_id && cats[t.category_id] ? ' · ' + esc(cats[t.category_id].name) : '') + (Number(t.installments) > 0 ? ' · ผ่อน ' + Number(t.installments) + ' เดือน (งวดละ ' + money(L.installmentOf(t.amount, t.installments)) + ')' + (/^\d{4}-\d{2}-\d{2}$/.test(String(t.pay_cycle || '')) ? ' · รอบจ่าย ' + shortDate(t.pay_cycle) : '') : ' · รอบ ' + esc(t.billing_cycle || '-') + (isMoved(t) ? ' (ย้ายรอบ)' : '')) + '</div>' + who + '</div>' +
           '<div class="num">' + (L.isPending(t) ? '~' : '') + money(t.amount) + '</div></div>';
       }).join('') + '</div>' : '<div class="card list"><p class="muted">ไม่มีรายการ</p></div>') + '</div>' + nav('list');
     $$('.seg button[data-f]').forEach(function (b) { b.onclick = function () { S.listFilter = b.dataset.f; render(); }; });
@@ -934,7 +934,15 @@
         '<div class="muted small">โอนเข้า ' + esc(x.ch.pay_to_bank) + ' ' + esc(x.ch.pay_to_account) + '</div>' + who('A') + who('B') +
         (b.unknown ? '<div class="muted small">ยังไม่ระบุคนจ่าย ' + money(b.unknown) + '</div>' : '') + '</div>';
     }).join('') + '</div>' : '';
-    app.innerHTML = header('ยอดค้าง') + odHtml +
+    var spay = txs().filter(function (t) { return Number(t.installments) > 0 && (chs[t.channel_id] || {}).kind === 'spaylater'; })
+      .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+    var spHtml = spay.length ? '<div class="card"><h2 style="margin-top:0">Spaylater ผ่อนชำระ</h2>' + spay.map(function (t) {
+      var k = Number(t.installments), pc = /^\d{4}-\d{2}-\d{2}$/.test(String(t.pay_cycle || '')) ? t.pay_cycle : '';
+      return '<div class="item" style="display:block"><div class="row between"><b>' + esc(t.description) + '</b><b class="num">' + money(t.amount) + '</b></div>' +
+        '<div class="muted small">' + shortDate(t.date) + ' · ผ่อน ' + k + ' เดือน · งวดละ ' + money(L.installmentOf(t.amount, k)) + ' · ' + esc(n[t.paid_by] || '') + '</div>' +
+        '<label class="small muted">รอบจ่าย</label><input type="date" data-spc="' + esc(t.id) + '" value="' + esc(pc) + '"></div>';
+    }).join('') + payToHtml(chs[spay[0].channel_id]) + '</div>' : '';
+    app.innerHTML = header('ยอดค้าง') + odHtml + spHtml +
       '<div class="card">' + (summary || '<p class="muted">ไม่มียอดค้าง</p>') +
       (liveAmt > 0 ? '<a class="row between small plain" href="#settle" style="margin-top:8px"><span class="muted">+ ยอดจากรายการ PromptPay ในแอป (' + esc(n[liveDebtor]) + ' ต้องคืน)</span><span class="num">' + money(liveAmt) + ' ›</span></a>' : '') +
       (chLines ? '<div class="sep"></div>' + chLines : '') + '</div>' +
@@ -954,6 +962,7 @@
         toast(closing ? 'ปิดยอดแล้ว' : 'เปิดยอดอีกครั้งแล้ว'); render();
       };
     });
+    $$('[data-spc]').forEach(function (el) { el.onchange = function () { enqueue({ op: 'tx_update', id: el.dataset.spc, data: { pay_cycle: el.value } }); toast(el.value ? 'บันทึกรอบจ่ายแล้ว' : 'ล้างรอบจ่ายแล้ว'); }; });
     $('#d_new').onclick = function () { location.hash = '#debtedit/new'; };
     $$('[data-odpay]').forEach(function (b) {
       b.onclick = function () {
@@ -1101,10 +1110,10 @@
       '<label>จ่ายผ่าน</label><select id="ch"><option value="">— เลือก —</option>' + activeChannels().map(function (c) {
         return '<option value="' + esc(c.id) + '"' + (c.id === v.channel_id ? ' selected' : '') + '>' + esc(chLabel(c)) + '</option>';
       }).join('') + '</select>' +
-      '<div id="spw" hidden><label>ผ่อนชำระ</label><select id="sp_n">' + [1, 2, 3, 4, 5].map(function (k) {
-        return '<option value="' + k + '"' + (Number(v.installments) === k ? ' selected' : '') + '>' + k + ' เดือน</option>';
-      }).join('') + '</select><div class="muted small" id="sp_each" style="margin-top:4px"></div>' +
-      '<label>รอบจ่าย (บันทึกเอง)</label><input id="sp_cycle" value="' + esc(v.pay_cycle) + '" placeholder="เช่น ทุกวันที่ 5 หรือ 5 ม.ค. - 5 พ.ค." autocomplete="off"></div>' +
+      '<div id="spw" hidden><label>ผ่อนชำระ (เดือน)</label><div class="seg" id="sp_seg">' + [1, 2, 3, 4, 5].map(function (k) {
+        return '<button type="button" data-n="' + k + '" class="' + (Math.max(1, Number(v.installments) || 1) === k ? 'on' : '') + '">' + k + '</button>';
+      }).join('') + '</div><div class="muted small" id="sp_each" style="margin-top:4px"></div>' +
+      '<label>รอบจ่าย <span class="muted small">ไม่บังคับ เลือกทีหลังได้</span></label><input id="sp_cycle" type="date" value="' + esc(/^\d{4}-\d{2}-\d{2}$/.test(String(v.pay_cycle || '')) ? v.pay_cycle : '') + '"></div>' +
       '<div id="bcw" hidden><label>รอบบิล</label><select id="bc"></select>' +
       '<div class="muted small" style="margin-top:4px">ปกติคิดจากวันตัดรอบโดยประมาณ ถ้าบิลจริงตัดต่างไป เลือกรอบเองได้</div></div>' +
       '<label id="pbl">คนจ่ายเงิน</label><div class="seg" id="pb"><button type="button" data-v="A" class="' + (v.paid_by === 'A' ? 'on' : '') + '">' + esc(n.A) + '</button>' +
@@ -1206,15 +1215,17 @@
       if (paidBy) $('#rpl').textContent = 'จำนวนที่ ' + n[other] + ' ต้องจ่ายคืน ' + n[paidBy];
     }
     // Spaylater: pick 1-5 monthly instalments and write the pay cycle yourself
+    var spN = Math.max(1, Number(v.installments) || 1);
     function spayInfo() {
       var c = chById()[$('#ch').value], on = !!c && c.kind === 'spaylater';
       $('#spw').hidden = !on;
       if (!on) return;
       var a = 0; try { a = C.evaluate(clean(amt)); } catch (e) {}
-      var k = Number($('#sp_n').value) || 1;
+      var k = spN;
       $('#sp_each').textContent = a > 0 ? 'งวดละ ~' + money(L.installmentOf(a, k)) + ' บาท x ' + k + ' งวด' : '';
     }
-    $('#ch').addEventListener('change', spayInfo); $('#sp_n').onchange = spayInfo; amt.addEventListener('input', spayInfo); spayInfo();
+    $$('#sp_seg button').forEach(function (b) { b.onclick = function () { spN = Number(b.dataset.n); $$('#sp_seg button').forEach(function (x) { x.classList.toggle('on', x === b); }); spayInfo(); }; });
+    $('#ch').addEventListener('change', spayInfo); amt.addEventListener('input', spayInfo); spayInfo();
     $('#ch').addEventListener('change', payerHint); payerHint();
     // billing cycle: auto from the cut day, or moved one cycle back/forward (real cut dates vary by a day or two)
     var bcPick = t && isMoved(t) ? t.billing_cycle : '';
@@ -1280,8 +1291,8 @@
         split_a_pct: card ? (paidBy === 'A' ? 100 : 0) : L.splitFromRepay(paidBy, Math.abs(amount), repay), note: $('#note').value.trim(),
         billing_cycle: card ? $('#bc').value : '', amount_pending: pend ? true : '' };
       var chRow = chById()[ch];
-      data.installments = chRow && chRow.kind === 'spaylater' ? Number($('#sp_n').value) || 1 : '';
-      data.pay_cycle = chRow && chRow.kind === 'spaylater' ? $('#sp_cycle').value.trim() : '';
+      data.installments = chRow && chRow.kind === 'spaylater' ? spN : '';
+      data.pay_cycle = chRow && chRow.kind === 'spaylater' ? $('#sp_cycle').value : '';
       if ($('#cat').value) { lastCh[$('#cat').value] = ch; LS.set('kt_lastch', lastCh); }
       enqueue({ op: t ? 'tx_update' : 'tx_add', id: t ? t.id : newId('tx_'), data: data });
       if (S.afterSave) { S.afterSave(); S.afterSave = null; }
