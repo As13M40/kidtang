@@ -671,7 +671,7 @@
   var H_VERB = { add: 'เพิ่ม', edit: 'แก้ไข', 'delete': 'ลบ', stop: 'หยุด', close: 'ปิดยอด', reopen: 'เปิดยอดอีกครั้ง' };
   var H_ENT = { tx: 'รายการ', settle: 'การโอน', rec: 'รายการประจำ', ch: 'ช่องทางจ่าย', debt: 'ยอดค้าง', inst: 'การจ่ายยอดค้าง' };
   var H_FIELD = { date: 'วันที่', description: 'ชื่อรายการ', amount: 'จำนวนเงิน', category_id: 'หมวดหมู่', channel_id: 'จ่ายผ่าน',
-    paid_by: 'คนจ่ายเงิน', repay: 'ยอดจ่ายคืน', billing_cycle: 'รอบบิล', installments: 'ผ่อน (เดือน)', pay_cycle: 'รอบจ่าย', amount_pending: 'รอยอดจริง', note: 'โน้ต', bucket_id: 'กลุ่ม', receipt_url: 'ใบเสร็จ',
+    paid_by: 'คนจ่ายเงิน', repay: 'ยอดจ่ายคืน', billing_cycle: 'รอบบิล', installments: 'ผ่อน (เดือน)', installments_paid: 'งวดที่จ่ายแล้ว', pay_cycle: 'รอบจ่าย', amount_pending: 'รอยอดจริง', note: 'โน้ต', bucket_id: 'กลุ่ม', receipt_url: 'ใบเสร็จ',
     name: 'ชื่อ', kind: 'ประเภท', last4: 'เลขท้ายบัตร', credit_limit: 'วงเงิน', limit_group: 'กลุ่มวงเงิน', cycle_start_day: 'วันตัดรอบ', due_day: 'วันครบกำหนด',
     pay_to_bank: 'ธนาคาร', pay_to_account: 'เลขบัญชี', color: 'สี', active: 'ใช้งาน', principal: 'ยอดเงิน', monthly_payment: 'เดือนละ',
     total_installments: 'จำนวนงวด', interest_rate: 'ดอกเบี้ย %', group: 'หมวด', debtor: 'คนจ่าย', creditor: 'จ่ายคืนให้', status: 'สถานะ', sort_order: 'ลำดับ' };
@@ -938,8 +938,12 @@
       .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
     var spHtml = spay.length ? '<div class="card"><h2 style="margin-top:0">Spaylater ผ่อนชำระ</h2>' + spay.map(function (t) {
       var k = Number(t.installments), pc = /^\d{4}-\d{2}-\d{2}$/.test(String(t.pay_cycle || '')) ? t.pay_cycle : '';
+      var paid = L.paidList(t.installments_paid, k), left = L.spayRemaining(t.amount, k, paid), chips = '';
+      for (var q = 1; q <= k; q++) chips += '<button type="button" class="chk' + (paid.indexOf(q) >= 0 ? ' on' : '') + '" data-spt="' + esc(t.id) + '" data-q="' + q + '" aria-label="งวดที่ ' + q + '">' + (paid.indexOf(q) >= 0 ? '✓' : q) + '</button> ';
       return '<div class="item" style="display:block"><div class="row between"><b>' + esc(t.description) + '</b><b class="num">' + money(t.amount) + '</b></div>' +
         '<div class="muted small">' + shortDate(t.date) + ' · ผ่อน ' + k + ' เดือน · งวดละ ' + money(L.installmentOf(t.amount, k)) + ' · ' + esc(n[t.paid_by] || '') + '</div>' +
+        '<div class="row between" style="margin-top:6px"><span class="small muted">จ่ายแล้ว ' + paid.length + '/' + k + ' งวด (แตะเพื่อติ๊ก)</span><b class="num">' + (left > 0 ? 'ค้าง ' + money(left) : '<span class="muted">จ่ายครบ</span>') + '</b></div>' +
+        '<div style="margin-top:4px">' + chips + '</div>' +
         '<label class="small muted">รอบจ่าย</label><input type="date" data-spc="' + esc(t.id) + '" value="' + esc(pc) + '"></div>';
     }).join('') + payToHtml(chs[spay[0].channel_id]) + '</div>' : '';
     app.innerHTML = header('ยอดค้าง') + odHtml + spHtml +
@@ -960,6 +964,17 @@
         if (!confirm((closing ? 'ปิดยอด "' : 'เปิดยอด "') + d.name + (closing ? '" แล้ว?' : '" อีกครั้ง?'))) return;
         enqueue({ op: 'debt_update', id: d.id, data: { status: closing ? 'closed' : 'open' } });
         toast(closing ? 'ปิดยอดแล้ว' : 'เปิดยอดอีกครั้งแล้ว'); render();
+      };
+    });
+    $$('[data-spt]').forEach(function (b) {
+      b.onclick = function () {
+        var t = txs().filter(function (x) { return x.id === b.dataset.spt; })[0];
+        if (!t) return;
+        var k = Number(t.installments), q = Number(b.dataset.q), paid = L.paidList(t.installments_paid, k), i = paid.indexOf(q);
+        if (i >= 0) paid.splice(i, 1); else paid.push(q);
+        paid.sort(function (x, y) { return x - y; });
+        enqueue({ op: 'tx_update', id: t.id, data: { installments_paid: paid.join('|') } });
+        render();
       };
     });
     $$('[data-spc]').forEach(function (el) { el.onchange = function () { enqueue({ op: 'tx_update', id: el.dataset.spc, data: { pay_cycle: el.value } }); toast(el.value ? 'บันทึกรอบจ่ายแล้ว' : 'ล้างรอบจ่ายแล้ว'); }; });

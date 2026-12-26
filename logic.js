@@ -168,6 +168,23 @@
   /** One monthly instalment of a Spaylater purchase split over n months (1-5), 2 decimals. */
   function installmentOf(amount, n) { n = Math.max(1, Math.floor(Number(n)) || 1); return r2((Number(amount) || 0) / n); }
 
+  /** Instalment numbers ticked as paid, from the stored text '1|3' -> [1, 3] (only 1..n, no repeats). */
+  function paidList(txt, n) {
+    var out = [];
+    String(txt === undefined || txt === null ? '' : txt).split(/[|,]/).forEach(function (x) {
+      var k = Number(x);
+      if (k >= 1 && k <= n && k === Math.floor(k) && out.indexOf(k) < 0) out.push(k);
+    });
+    return out.sort(function (a, b) { return a - b; });
+  }
+  /** What is still owed on a Spaylater purchase: the last instalment takes the rounding difference. */
+  function spayRemaining(amount, n, paid) {
+    n = Math.max(1, Math.floor(Number(n)) || 1);
+    var each = installmentOf(amount, n), left = Number(amount) || 0;
+    paid.forEach(function (k) { left -= k === n ? (Number(amount) || 0) - each * (n - 1) : each; });
+    return r2(Math.max(0, left));
+  }
+
   /** Amount is a placeholder until the real one shows on the statement (e.g. MRT taps that only show a 1 baht hold). */
   function isPending(t) { return t.amount_pending === true || t.amount_pending === 'TRUE' || t.amount_pending === 'true'; }
   /** Best guess for a pending item: the latest confirmed amount with the same description (same channel first). */
@@ -239,7 +256,7 @@
     return { used: r2(used), limit: limit, left: r2(limit - used), members: members };
   }
 
-  var api = { installmentOf: installmentOf, MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, thMonth: thMonth, isCard: isCard,
+  var api = { paidList: paidList, spayRemaining: spayRemaining, installmentOf: installmentOf, MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, thMonth: thMonth, isCard: isCard,
     billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, splitA: splitA, repayOf: repayOf, splitFromRepay: splitFromRepay, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
     oweDetail: oweDetail, isPending: isPending, estimateFor: estimateFor, overdueBills: overdueBills, isCycle: isCycle, shiftCycle: shiftCycle, ymOfCycle: ymOfCycle, dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KTLogic = api;

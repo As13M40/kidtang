@@ -30,7 +30,7 @@ var INST_FIELDS = ['debt_id', 'date', 'amount', 'principal_part', 'interest_part
 var INST_HEAD = ['id'].concat(INST_FIELDS, ['created_at', 'deleted_at']);
 
 var TX_FIELDS = ['date', 'description', 'amount', 'category_id', 'channel_id', 'paid_by', 'split_a_pct',
-  'billing_cycle', 'bucket_id', 'note', 'receipt_url', 'amount_expr', 'amount_pending', 'installments', 'pay_cycle'];
+  'billing_cycle', 'bucket_id', 'note', 'receipt_url', 'amount_expr', 'amount_pending', 'installments', 'pay_cycle', 'installments_paid'];
 
 // ---------------------------------------------------------------- web app entry
 
@@ -468,7 +468,7 @@ function batch_(ops) {
   try {
     var channels = table_('Channels');
     if (ops.some(function (op) { return op.op === 'settle_delete'; })) ensureCols_('Settlements', ['deleted_at']);
-    if (ops.some(function (op) { return /^tx_(add|update)$/.test(op.op) && op.data && (op.data.amount_pending !== undefined || op.data.installments !== undefined || op.data.pay_cycle !== undefined); })) ensureCols_('Transactions', ['amount_pending', 'installments', 'pay_cycle']);
+    if (ops.some(function (op) { return /^tx_(add|update)$/.test(op.op) && op.data && (op.data.amount_pending !== undefined || op.data.installments !== undefined || op.data.pay_cycle !== undefined || op.data.installments_paid !== undefined); })) ensureCols_('Transactions', ['amount_pending', 'installments', 'pay_cycle', 'installments_paid']);
     if (ops.some(function (op) { return /^(ch|debt|inst)_/.test(op.op); })) {
       ensureCols_('Channels', ['color']);
       ensureCols_('Debts', DEBT_HEAD);

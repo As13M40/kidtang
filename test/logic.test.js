@@ -159,3 +159,9 @@ assert.strictEqual(L.installmentOf(1000, 3), 333.33);
 assert.strictEqual(L.installmentOf(1000, 1), 1000);
 assert.strictEqual(L.installmentOf(500, 0), 500);
 console.log('spaylater tests passed');
+// Spaylater paid instalments
+assert.deepStrictEqual(L.paidList('3,1,1,9,x', 3), [1, 3]);
+assert.strictEqual(L.spayRemaining(1000, 3, [1]), 666.67);
+assert.strictEqual(L.spayRemaining(1000, 3, [1, 2, 3]), 0);
+assert.strictEqual(L.spayRemaining(1000, 3, []), 1000);
+console.log('spaylater paid tests passed');
