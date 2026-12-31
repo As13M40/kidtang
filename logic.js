@@ -1,7 +1,6 @@
 // Pure money logic shared by the app and the tests. No DOM here.
 (function (root) {
   var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  var TH_MON = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 
   function r2(x) { return Math.round(x * 100) / 100; }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -13,7 +12,8 @@
     return y + '-' + pad(m + 1);
   }
   function labelOfYm(ymStr) { return MON[Number(ymStr.slice(5, 7)) - 1] + '-' + ymStr.slice(2, 4); } // '2026-11' -> 'Nov-26'
-  function thMonth(ymStr) { return TH_MON[Number(ymStr.slice(5, 7)) - 1] + ' ' + Number(ymStr.slice(0, 4)); }
+  /** 'Dec 2026' for '2026-12'. */
+  function monthName(ymStr) { return MON[Number(ymStr.slice(5, 7)) - 1] + ' ' + Number(ymStr.slice(0, 4)); }
   function isCard(ch) { return !!ch && (ch.kind === 'credit_card' || ch.kind === 'cash_card'); }
 
   /** Same rule as the server: spend on/after the cycle start day goes to the next month's bill. */
@@ -318,7 +318,7 @@
     return isNaN(x) || isNaN(y) || y < x ? 0 : Math.round((y - x) / 86400000) + 1;
   }
 
-  var api = { tripMembers: tripMembers, tripShares: tripShares, tripTransfers: tripTransfers, tripStats: tripStats, tripDays: tripDays, idList: idList, paidList: paidList, spayRemaining: spayRemaining, installmentOf: installmentOf, MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, thMonth: thMonth, isCard: isCard,
+  var api = { tripMembers: tripMembers, tripShares: tripShares, tripTransfers: tripTransfers, tripStats: tripStats, tripDays: tripDays, idList: idList, paidList: paidList, spayRemaining: spayRemaining, installmentOf: installmentOf, MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, monthName: monthName, isCard: isCard,
     billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, splitA: splitA, repayOf: repayOf, splitFromRepay: splitFromRepay, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
     oweDetail: oweDetail, isPending: isPending, estimateFor: estimateFor, overdueBills: overdueBills, isCycle: isCycle, shiftCycle: shiftCycle, ymOfCycle: ymOfCycle, dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KTLogic = api;

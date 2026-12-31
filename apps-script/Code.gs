@@ -842,7 +842,7 @@ function dailyJob() {
     if (b.leftA > 0) who.push(names.A + ' ' + money_(b.leftA));
     if (b.leftB > 0) who.push(names.B + ' ' + money_(b.leftB));
     if (b.unknown > 0) who.push('ยังไม่ระบุคนจ่าย ' + money_(b.unknown));
-    it.title = (it.kind === 'overdue' ? 'เลยกำหนด: ' : '') + 'จ่ายบัตร ' + ch.name + ' (' + String(ch.last4).replace(/^'/, '') + ') ' + it.label;
+    it.title = (it.kind === 'overdue' ? 'เลยกำหนด: ' : '') + 'จ่ายบัตร ' + ch.name + ' (' + String(ch.last4).replace(/^'/, '') + ') ' + it.label.replace('-', ' 20'); // Dec-26 -> Dec 2026
     it.lines = who;
     var evDay = it.kind === 'overdue' ? today : it.due;
     var ev = cal.createAllDayEvent(it.title + ' · ' + who.join(', '), evDay,
