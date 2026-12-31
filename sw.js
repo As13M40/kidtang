@@ -1,6 +1,7 @@
 // Service worker: caches the app shell so the app opens offline. API calls (Apps Script) are never cached.
-const VERSION = 'kidtang-v30';
+const VERSION = 'kidtang-v31';
 const SHELL = ['./', 'index.html', 'style.css', 'calc.js', 'logic.js', 'app.js', 'manifest.webmanifest',
+  'fonts/mali-thai-400-normal.woff2', 'fonts/mali-thai-700-normal.woff2', 'fonts/mali-latin-400-normal.woff2', 'fonts/mali-latin-700-normal.woff2',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

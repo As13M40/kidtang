@@ -3,6 +3,6 @@
   "private": true,
   "description": "บันทึกค่าใช้จ่ายร่วมสำหรับ 2 คน (PWA + Google Apps Script)",
   "scripts": {
-    "test": "node test/calc.test.js && node test/logic.test.js"
+    "test": "node test/calc.test.js && node test/logic.test.js && node test/gas.test.js"
   }
 }

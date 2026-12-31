@@ -29,6 +29,12 @@ var DEBT_HEAD = ['id'].concat(DEBT_FIELDS, ['created_at']);
 var INST_FIELDS = ['debt_id', 'date', 'amount', 'principal_part', 'interest_part', 'paid_by', 'note'];
 var INST_HEAD = ['id'].concat(INST_FIELDS, ['created_at', 'deleted_at']);
 
+var TRIP_FIELDS = ['name', 'icon', 'start_date', 'end_date', 'budget', 'members', 'note', 'status'];
+var TRIP_HEAD = ['id'].concat(TRIP_FIELDS, ['created_by', 'created_at', 'updated_at']);
+// kind 'expense' = someone paid for the people in `among` ('A|B|m1'; `shares` JSON when not equal); 'transfer' = paid_by sent money to `among`
+var TITEM_FIELDS = ['trip_id', 'kind', 'date', 'description', 'amount', 'amount_expr', 'category', 'paid_by', 'among', 'shares', 'note'];
+var TITEM_HEAD = ['id'].concat(TITEM_FIELDS, ['created_by', 'created_at', 'updated_at', 'deleted_at']);
+
 var TX_FIELDS = ['date', 'description', 'amount', 'category_id', 'channel_id', 'paid_by', 'split_a_pct',
   'billing_cycle', 'bucket_id', 'note', 'receipt_url', 'amount_expr', 'amount_pending', 'installments', 'pay_cycle', 'installments_paid'];
 
@@ -263,6 +269,18 @@ function table_(name) {
   });
 }
 
+/** Like table_, but an empty list when the tab does not exist yet. */
+function tableIf_(name) { return ss_().getSheetByName(name) ? table_(name) : []; }
+
+/** Creates the tab with its header row the first time it is needed; adds missing columns later on. */
+function ensureSheet_(name, head) {
+  var ss = ss_(), sh = ss.getSheetByName(name);
+  if (sh) return ensureCols_(name, head);
+  sh = ss.insertSheet(name);
+  sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+}
+
 function cell_(x) {
   if (x instanceof Date) return Utilities.formatDate(x, TZ, 'yyyy-MM-dd');
   return x;
@@ -363,6 +381,33 @@ function cleanDebt_(d) {
   return o;
 }
 
+function cleanTrip_(d) {
+  var o = pick_(d, TRIP_FIELDS);
+  if (o.name !== undefined && !String(o.name).trim()) throw new Error('need_name');
+  if (o.status !== undefined && ['open', 'closed', 'deleted'].indexOf(o.status) < 0) throw new Error('bad_status');
+  if (o.budget !== undefined && o.budget !== '') { o.budget = Number(o.budget); if (!(o.budget >= 0) || !isFinite(o.budget)) throw new Error('bad_budget'); }
+  if (o.members !== undefined) {
+    var m = JSON.parse(o.members);
+    if (!Array.isArray(m) || !m.length) throw new Error('bad_members');
+  }
+  if (o.start_date) o.start_date = toDate_(o.start_date);
+  if (o.end_date) o.end_date = toDate_(o.end_date);
+  return o;
+}
+
+/** Checks a whole trip item (new, or old values with the edit on top): the shares must add up to the amount. */
+function checkTripItem_(t) {
+  var amt = Number(t.amount);
+  if (!(amt > 0) || !isFinite(amt)) throw new Error('bad_amount');
+  if (['expense', 'transfer'].indexOf(t.kind) < 0) throw new Error('bad_kind');
+  if (!t.paid_by || !t.among) throw new Error('bad_people');
+  if (t.shares) {
+    var sh = JSON.parse(t.shares), sum = 0;
+    Object.keys(sh).forEach(function (k) { if (!(Number(sh[k]) >= 0)) throw new Error('bad_shares'); sum += Math.round(Number(sh[k]) * 100); });
+    if (sum !== Math.round(amt * 100)) throw new Error('bad_shares');
+  }
+}
+
 function toDate_(iso) {
   var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
   if (!m) throw new Error('bad_date');
@@ -397,6 +442,8 @@ function bootstrap_() {
     recurring: table_('Recurring'),
     debts: table_('Debts').filter(function (r) { return r.status !== 'deleted'; }),
     installments: table_('Installments').filter(function (r) { return !r.deleted_at; }),
+    trips: tableIf_('Trips').filter(function (r) { return r.status !== 'deleted'; }),
+    trip_items: tableIf_('TripItems').filter(function (r) { return !r.deleted_at; }),
     history: recentHistory_(HISTORY_SEND)
   };
 }
@@ -473,6 +520,10 @@ function batch_(ops) {
       ensureCols_('Channels', ['color']);
       ensureCols_('Debts', DEBT_HEAD);
       ensureCols_('Installments', INST_HEAD);
+    }
+    if (ops.some(function (op) { return /^(trip|titem)_/.test(op.op); })) {
+      ensureSheet_('Trips', TRIP_HEAD);
+      ensureSheet_('TripItems', TITEM_HEAD);
     }
     ops.forEach(function (op) {
       try { results.push({ id: op.id, ok: true, dup: !!applyOp_(op, channels) }); }
@@ -646,6 +697,60 @@ function applyOp_(op, channels) {
       updateRow_('Installments', op.id, { deleted_at: now_() });
       var idb = rowObj_('Debts', ig.debt_id) || {};
       history_(op.by, 'delete', 'inst', op.id, String(idb.name || '') + ' ' + Number(ig.amount).toFixed(2), null);
+      return false;
+    }
+    case 'trip_add': {
+      if (findRow_('Trips', op.id) > 0) return true;
+      var tr = cleanTrip_(d);
+      if (!tr.name || !tr.members) throw new Error('need_name');
+      Object.assign(tr, { id: op.id, status: tr.status || 'open', created_by: op.by || '', created_at: now_(), updated_at: now_() });
+      appendRow_('Trips', tr);
+      history_(op.by, 'add', 'trip', op.id, String(d.name), null);
+      return false;
+    }
+    case 'trip_update': {
+      var tb = rowObj_('Trips', op.id);
+      if (!tb) throw new Error('not_found');
+      var tu = cleanTrip_(d);
+      tu.updated_at = now_();
+      updateRow_('Trips', op.id, tu);
+      var ta = tu.status === 'deleted' ? 'delete' : tu.status === 'closed' && tb.status !== 'closed' ? 'close' : tu.status === 'open' && tb.status === 'closed' ? 'reopen' : 'edit';
+      var tdiff = diff_(tb, d, ['name', 'start_date', 'end_date', 'budget', 'note']);
+      history_(op.by, ta, 'trip', op.id, String(d.name || tb.name), ta === 'edit' && Object.keys(tdiff).length ? tdiff : null);
+      return false;
+    }
+    case 'titem_add': {
+      if (findRow_('TripItems', op.id) > 0) return true;
+      var tp = rowObj_('Trips', d.trip_id);
+      if (!tp || tp.status === 'deleted') throw new Error('trip_not_found');
+      checkTripItem_(d);
+      var ti = pick_(d, TITEM_FIELDS);
+      Object.assign(ti, { id: op.id, amount: Number(d.amount), date: toDate_(d.date), created_by: op.by || '', created_at: now_(), updated_at: now_() });
+      appendRow_('TripItems', ti);
+      history_(op.by, 'add', 'titem', op.id, String(tp.name) + ': ' + txSummary_(d), null);
+      return false;
+    }
+    case 'titem_update': {
+      var ib = rowObj_('TripItems', op.id);
+      if (!ib || ib.deleted_at) throw new Error('not_found');
+      var im = Object.assign({}, ib, d);
+      checkTripItem_(im);
+      var iu = pick_(d, TITEM_FIELDS);
+      delete iu.trip_id;
+      if (iu.amount !== undefined) iu.amount = Number(iu.amount);
+      if (iu.date) iu.date = toDate_(iu.date);
+      iu.updated_at = now_();
+      updateRow_('TripItems', op.id, iu);
+      var idiff = diff_(ib, d, ['date', 'description', 'amount', 'note']);
+      history_(op.by, 'edit', 'titem', op.id, txSummary_(im), Object.keys(idiff).length ? idiff : null);
+      return false;
+    }
+    case 'titem_delete': {
+      var ix = rowObj_('TripItems', op.id);
+      if (!ix) throw new Error('not_found');
+      if (ix.deleted_at) return true;
+      updateRow_('TripItems', op.id, { deleted_at: now_() });
+      history_(op.by, 'delete', 'titem', op.id, txSummary_(ix), null);
       return false;
     }
     default: throw new Error('unknown_op');

@@ -256,7 +256,69 @@
     return { used: r2(used), limit: limit, left: r2(limit - used), members: members };
   }
 
-  var api = { paidList: paidList, spayRemaining: spayRemaining, installmentOf: installmentOf, MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, thMonth: thMonth, isCard: isCard,
+  // ---------------------------------------------------------------- trips (any number of people; money in satang to stay exact)
+  function cents(x) { return Math.round((Number(x) || 0) * 100); }
+  function idList(txt) { return String(txt === undefined || txt === null ? '' : txt).split('|').filter(String); }
+  function parseJson(txt, d) { if (txt && typeof txt === 'object') return txt; try { return JSON.parse(txt) || d; } catch (e) { return d; } }
+  /** Trip members from the stored JSON text: [{id, name}]. */
+  function tripMembers(trip) { var m = parseJson(trip && trip.members, []); return Array.isArray(m) ? m : []; }
+  /** Share of one trip expense per member id, in satang. Always adds up to the amount: leftover satang go to the first people. */
+  function tripShares(it) {
+    var total = cents(it.amount), out = {}, custom = parseJson(it.shares, null);
+    if (custom && Object.keys(custom).length) {
+      Object.keys(custom).forEach(function (k) { if (cents(custom[k])) out[k] = cents(custom[k]); });
+      return out;
+    }
+    var ids = idList(it.among);
+    if (!ids.length) return out;
+    var each = Math.floor(total / ids.length), rest = total - each * ids.length;
+    ids.forEach(function (k, i) { out[k] = each + (i < rest ? 1 : 0); });
+    return out;
+  }
+  /** Fewest-step way to clear the balances: biggest debtor pays biggest creditor. net in satang (+ = gets money back). */
+  function tripTransfers(net) {
+    var owe = [], get = [], out = [];
+    Object.keys(net).forEach(function (k) { if (net[k] < 0) owe.push({ id: k, v: -net[k] }); else if (net[k] > 0) get.push({ id: k, v: net[k] }); });
+    function big(a, b) { return b.v - a.v || (a.id < b.id ? -1 : 1); }
+    while (owe.length && get.length) {
+      owe.sort(big); get.sort(big);
+      var v = Math.min(owe[0].v, get[0].v);
+      out.push({ from: owe[0].id, to: get[0].id, amount: v / 100 });
+      owe[0].v -= v; get[0].v -= v;
+      if (!owe[0].v) owe.shift();
+      if (!get[0].v) get.shift();
+    }
+    return out;
+  }
+  /** Everything a trip page shows: total, by category, per person paid / share / net, and who should transfer to whom. */
+  function tripStats(trip, items) {
+    var per = {}, net = {}, total = 0, byCat = {}, count = 0;
+    function p(id) { if (!per[id]) { per[id] = { paid: 0, share: 0, sent: 0, got: 0 }; } return per[id]; }
+    tripMembers(trip).forEach(function (m) { p(m.id); });
+    (items || []).forEach(function (it) {
+      if (it.trip_id !== trip.id || it.deleted_at) return;
+      var c = cents(it.amount);
+      if (it.kind === 'transfer') { p(it.paid_by).sent += c; p(idList(it.among)[0]).got += c; return; }
+      total += c; count++;
+      byCat[it.category || 'other'] = (byCat[it.category || 'other'] || 0) + c;
+      p(it.paid_by).paid += c;
+      var sh = tripShares(it);
+      Object.keys(sh).forEach(function (k) { p(k).share += sh[k]; });
+    });
+    Object.keys(per).forEach(function (k) {
+      var x = per[k]; net[k] = x.paid - x.share + x.sent - x.got;
+      per[k] = { paid: x.paid / 100, share: x.share / 100, sent: x.sent / 100, got: x.got / 100, net: net[k] / 100 };
+    });
+    Object.keys(byCat).forEach(function (k) { byCat[k] = byCat[k] / 100; });
+    return { total: total / 100, count: count, byCat: byCat, per: per, transfers: tripTransfers(net) };
+  }
+  /** Days in the trip including both ends (0 when dates are missing or reversed). */
+  function tripDays(a, b) {
+    var x = Date.parse(String(a) + 'T00:00:00Z'), y = Date.parse(String(b) + 'T00:00:00Z');
+    return isNaN(x) || isNaN(y) || y < x ? 0 : Math.round((y - x) / 86400000) + 1;
+  }
+
+  var api = { tripMembers: tripMembers, tripShares: tripShares, tripTransfers: tripTransfers, tripStats: tripStats, tripDays: tripDays, idList: idList, paidList: paidList, spayRemaining: spayRemaining, installmentOf: installmentOf, MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, thMonth: thMonth, isCard: isCard,
     billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, splitA: splitA, repayOf: repayOf, splitFromRepay: splitFromRepay, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
     oweDetail: oweDetail, isPending: isPending, estimateFor: estimateFor, overdueBills: overdueBills, isCycle: isCycle, shiftCycle: shiftCycle, ymOfCycle: ymOfCycle, dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KTLogic = api;

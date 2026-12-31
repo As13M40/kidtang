@@ -173,3 +173,27 @@ console.log('spaylater paid tests passed');
   assert.strictEqual(L.owe(txs, chs, []).aOwesB, -50);
 }
 console.log('spaylater no-debt tests passed');
+// Trips: equal split keeps every satang, custom shares, transfers, minimal settling
+{
+  const trip = { id: 't1', members: JSON.stringify([{ id: 'A' }, { id: 'B' }, { id: 'm1', name: 'Pim' }]) };
+  assert.deepStrictEqual(L.tripShares({ amount: 100, among: 'A|B|m1' }), { A: 3334, B: 3333, m1: 3333 });
+  assert.deepStrictEqual(L.tripShares({ amount: 100, among: 'A|B', shares: '{"A":70.5,"B":29.5}' }), { A: 7050, B: 2950 });
+  const items = [
+    { trip_id: 't1', kind: 'expense', amount: 3000, category: 'stay', paid_by: 'A', among: 'A|B|m1' },
+    { trip_id: 't1', kind: 'expense', amount: 600, category: 'food', paid_by: 'B', among: 'A|B|m1' },
+    { trip_id: 't1', kind: 'expense', amount: 200, category: 'food', paid_by: 'm1', among: 'm1' },
+    { trip_id: 'other', kind: 'expense', amount: 999, paid_by: 'B', among: 'A' }];
+  let s = L.tripStats(trip, items);
+  assert.deepStrictEqual([s.total, s.count, s.byCat.food], [3800, 3, 800]);
+  assert.deepStrictEqual([s.per.A.net, s.per.B.net, s.per.m1.net], [1800, -600, -1200]);
+  assert.deepStrictEqual(s.transfers, [{ from: 'm1', to: 'A', amount: 1200 }, { from: 'B', to: 'A', amount: 600 }]);
+  // recording a transfer clears that debt and never changes the trip total
+  s = L.tripStats(trip, items.concat([{ trip_id: 't1', kind: 'transfer', amount: 1200, paid_by: 'm1', among: 'A' }]));
+  assert.deepStrictEqual([s.total, s.per.m1.net, s.transfers.length], [3800, 0, 1]);
+  // odd satang still settle to exactly zero
+  s = L.tripStats(trip, [{ trip_id: 't1', kind: 'expense', amount: 100.01, paid_by: 'm1', among: 'A|B|m1' }]);
+  assert.strictEqual(Math.round((s.per.A.net + s.per.B.net + s.per.m1.net) * 100), 0);
+  assert.strictEqual(L.tripDays('2026-12-30', '2027-01-02'), 4);
+  assert.strictEqual(L.tripDays('2027-01-02', '2026-12-30'), 0);
+}
+console.log('trip tests passed');
