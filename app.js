@@ -728,7 +728,7 @@
         var who = t.paid_by ? '<span class="pill ' + (L.isFriend(t.paid_by) ? '' : t.paid_by.toLowerCase()) + '">' + esc(payerName(t.paid_by)) + (isCardCh(chs[t.channel_id]) ? ' รูดบัตร' : ' จ่าย' + (L.repayOf(t) > 0 ? ' · ' + esc(n[t.paid_by === 'A' ? 'B' : 'A']) + ' คืน ' + money(L.repayOf(t)) : '')) + '</span>' : '<span class="pill warn">ยังไม่ระบุ</span>';
         var src = tripOfTx(t);
         if (src) return day + '<div class="item" data-id="' + esc(t.id) + '"><span class="ico">' + tripCat(src.item.category)[1] + '</span><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + (L.isPending(t) ? ' <span class="pill warn">รอยอดจริง</span>' : '') + '</div>' +
-          '<div class="muted small">' + tripItemInfo(src.trip, src.item, t.channel_id) + '</div><span class="pill a">' + esc((src.trip.icon || '✈️') + ' ' + src.trip.name) + '</span></div><div class="num">' + (L.isPending(t) ? '~' : '') + money(t.amount) + '</div></div>';
+          '<div class="muted small">' + tripItemInfo(src.trip, src.item, t.channel_id) + '</div>' + tripTag(t) + '</div><div class="num">' + (L.isPending(t) ? '~' : '') + money(t.amount) + '</div></div>';
         return day + '<div class="item" data-id="' + esc(t.id) + '"><span class="ico">' + catEmoji(cats[t.category_id] ? cats[t.category_id].name : '') + '</span><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + (L.isPending(t) ? ' <span class="pill warn">รอยอดจริง</span>' : '') + '</div>' +
           '<div class="muted small">' + esc(chLabel(chs[t.channel_id])) + (t.category_id && cats[t.category_id] ? ' · ' + esc(cats[t.category_id].name) : '') + (Number(t.installments) > 0 ? ' · ผ่อน ' + Number(t.installments) + ' เดือน (งวดละ ' + money(L.installmentOf(t.amount, t.installments)) + ')' + (/^\d{4}-\d{2}-\d{2}$/.test(String(t.pay_cycle || '')) ? ' · รอบจ่าย ' + dayLabel(t.pay_cycle) : '') : ' · รอบ ' + esc(cyc(t.billing_cycle)) + (isMoved(t) ? ' (ย้ายรอบ)' : '')) + '</div>' + who + '</div>' +
           '<div class="num">' + (L.isPending(t) ? '~' : '') + money(t.amount) + '</div></div>';
@@ -1019,7 +1019,7 @@
       for (var q = 1; q <= k; q++) chips += '<button type="button" class="chk spchk' + (paid.indexOf(q) >= 0 ? ' on' : '') + '" data-spt="' + esc(t.id) + '" data-q="' + q + '" aria-label="งวดที่ ' + q + '">' + '<i>' + (paid.indexOf(q) >= 0 ? '✓' : q) + '</i>' + money(q === k ? L.r2(Number(t.amount) - L.installmentOf(t.amount, k) * (k - 1)) : L.installmentOf(t.amount, k)) + '</button>';
       var dl = '<label class="spdl' + (pc ? '' : ' none') + '">' + (pc ? 'รอบจ่าย ' + esc(dayLabel(pc)) : '+ เลือกรอบจ่าย') +
         '<input type="date" class="spdate" data-spc="' + esc(t.id) + '" value="' + esc(pc) + '" aria-label="รอบจ่าย"></label>';
-      return '<div class="item spitem">' + dl + '<div class="row between"><b>' + esc(t.description) + '</b><b class="num">' + money(t.amount) + '</b></div>' +
+      return '<div class="item spitem">' + dl + '<div class="row between"><b>' + esc(t.description) + '</b>' + tripTag(t) + '<b class="num">' + money(t.amount) + '</b></div>' +
         '<div class="muted small">' + dayLabel(t.date) + ' · ผ่อน ' + k + ' เดือน · งวดละ ' + money(L.installmentOf(t.amount, k)) + ' · ' + esc(n[t.paid_by] || '') + '</div>' +
         '<div class="row between" style="margin-top:6px"><span class="small muted">จ่ายแล้ว ' + paid.length + '/' + k + ' งวด (แตะเพื่อติ๊ก)</span><b class="num">' + (left > 0 ? 'ค้าง ' + money(left) : '<span class="muted">จ่ายครบ</span>') + '</b></div>' +
         '<div class="pbar"><i style="width:' + (paid.length / k * 100) + '%"></i></div><div class="spgrid">' + chips + '</div></div>';
@@ -1478,7 +1478,7 @@
         .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
       return rows.map(function (t) {
         var d = Number(String(t.date).slice(8, 10)), near = cut && Math.abs(d - cut) <= 2;
-        return '<div class="item mv"><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + (L.isPending(t) ? ' <span class="pill warn">รอยอดจริง</span>' : '') + '</div>' +
+        return '<div class="item mv"><div class="grow"><div>' + esc(t.description) + tripTag(t) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + (L.isPending(t) ? ' <span class="pill warn">รอยอดจริง</span>' : '') + '</div>' +
           '<div class="muted small">' + dayLabel(t.date) + (t.paid_by ? ' · ' + esc(n[t.paid_by]) + ' รูด' : '') +
           (isMoved(t) ? ' · <span class="pill">ย้ายมาจาก ' + esc(cyc(autoCycle(t))) + '</span>' : near ? ' · <span class="pill warn">ใกล้วันตัดรอบ</span>' : '') + '</div></div>' +
           '<div class="mvr"><div class="num">' + (L.isPending(t) ? '~' : '') + money(t.amount) + '</div><div class="mvb">' +
@@ -1551,7 +1551,7 @@
     function items(list, who) {
       var rows = list.slice().sort(function (a, b) { return a.t.date < b.t.date ? 1 : a.t.date > b.t.date ? -1 : 0; });
       return rows.slice(0, 80).map(function (x) {
-        return '<div class="item" data-id="' + esc(x.t.id) + '"><div class="grow"><div>' + esc(x.t.description) + '</div><div class="muted small">' + esc(dayLabel(x.t.date)) + ' · ' + esc(chLabel(chs[x.t.channel_id])) +
+        return '<div class="item" data-id="' + esc(x.t.id) + '"><div class="grow"><div>' + esc(x.t.description) + tripTag(x.t) + '</div><div class="muted small">' + esc(dayLabel(x.t.date)) + ' · ' + esc(chLabel(chs[x.t.channel_id])) +
           (who ? ' · ' + esc(n[x.t.paid_by]) + ' จ่าย ' : ' · ยอด ') + money(x.t.amount) + '</div></div><div class="num">' + money(x.back) + '</div></div>';
       }).join('') + (rows.length > 80 ? '<p class="muted small">แสดง 80 รายการล่าสุด ดูทั้งหมดที่แท็ปรายการ</p>' : '');
     }
@@ -1710,6 +1710,8 @@
     var i = m && ((S.data && S.data.trip_items) || []).filter(function (x) { return x.id === m[1]; })[0], tr = i && tripById(i.trip_id);
     return tr ? { trip: tr, item: i } : null;
   }
+  /** Small label naming the trip a normal entry came from: 'ทริปเชียงใหม่'. Empty for everything else. */
+  function tripTag(t) { var s = tripOfTx(t); return s ? ' <span class="pill triptag">' + esc(/^ทริป/.test(s.trip.name) ? s.trip.name : 'ทริป' + s.trip.name) + '</span>' : ''; }
   function isUs(k) { return k === 'A' || k === 'B'; }
   /** Who a trip expense is recorded under in the normal list: us, or a friend by name. */
   function txPayer(t, k) { return isUs(k) ? k : 'F:' + whoIn(t, k); }

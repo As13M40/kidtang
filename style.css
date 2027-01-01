@@ -396,3 +396,4 @@ details .tripcard { background: var(--bg); }
 .tolist { margin-top: 6px; border: 1.5px dashed var(--brand); background: var(--card); color: var(--brand-ink); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 12px; cursor: pointer; }
 .tolist.ok { border: 0; background: var(--a-soft); color: var(--a); }
 .tolist.diff { border: 0; background: var(--warn-soft); color: var(--warn); }
+.triptag { font-size: 11px; background: var(--brand-soft); color: var(--brand-ink); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
