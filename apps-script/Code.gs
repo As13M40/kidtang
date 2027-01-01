@@ -544,13 +544,13 @@ function applyOp_(op, channels) {
       var amount = Number(d.amount);
       if (!(amount > 0 || amount < 0) || !isFinite(amount)) throw new Error('bad_amount');
       var ch = channels.filter(function (c) { return c.id === d.channel_id; })[0];
-      if (!ch) throw new Error('bad_channel');
+      if (!ch && !(/^F:/.test(d.paid_by) && !d.channel_id)) throw new Error('bad_channel');   // 'F:<name>' = a friend paid on a trip, not one of our channels
       var row = { id: op.id, created_by: op.by || '', created_at: now_(), updated_at: now_() };
       TX_FIELDS.forEach(function (f) { if (d[f] !== undefined) row[f] = d[f]; });
       row.amount = amount;
       row.date = toDate_(d.date);
       // an explicit cycle (moved because the real statement cut differed) wins over the computed one
-      row.billing_cycle = isCycle_(d.billing_cycle) ? d.billing_cycle : billingCycle_(d.date, ch.kind === 'credit_card' || ch.kind === 'cash_card' ? ch : null);
+      row.billing_cycle = isCycle_(d.billing_cycle) ? d.billing_cycle : billingCycle_(d.date, ch && (ch.kind === 'credit_card' || ch.kind === 'cash_card') ? ch : null);
       var label = row.billing_cycle;
       row.billing_cycle = "'" + label; // keep 'Dec-26' as text (Sheets would turn it into a date)
       appendRow_('Transactions', row);
@@ -565,7 +565,7 @@ function applyOp_(op, channels) {
       TX_FIELDS.forEach(function (f) { if (d[f] !== undefined) upd[f] = d[f]; });
       var bcSet = isCycle_(d.billing_cycle);
       if (upd.date) {
-        var chn = channels.filter(function (c) { return c.id === (d.channel_id || before.channel_id || ''); })[0];
+        var chn = channels.filter(function (c) { return c.id === (d.channel_id !== undefined ? d.channel_id : before.channel_id || ''); })[0];
         if (!bcSet) upd.billing_cycle = billingCycle_(upd.date, chn && (chn.kind === 'credit_card' || chn.kind === 'cash_card') ? chn : null);
         upd.date = toDate_(upd.date);
       } else if (!bcSet) delete upd.billing_cycle;

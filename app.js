@@ -612,13 +612,14 @@
       '<div id="mview" class="swipe"><div class="card" id="sw"><div class="hero"><span class="muted">รายจ่าย ' + L.monthName(ym) + '</span><b class="num total">' + money(s.total) + '</b>' +
       '<span class="muted small">' + s.count + ' รายการ' + (diff ? ' · <span class="' + (diff > 0 ? 'up' : 'plus') + '">' + (diff > 0 ? 'มากกว่า' : 'น้อยกว่า') + 'เดือนก่อน ' + money(Math.abs(diff)) + '</span>' : '') + '</span></div>' +
       '<div class="stats"><div><span class="muted small">' + esc(n.A) + ' จ่าย</span><b class="num">' + money(s.paidA) + '</b></div><div><span class="muted small">' + esc(n.B) + ' จ่าย</span><b class="num">' + money(s.paidB) + '</b></div>' +
+      (s.friend ? '<div><span class="muted small">เพื่อนจ่าย</span><b class="num">' + money(s.friend) + '</b></div>' : '') +
       (s.unknown ? '<div><span class="muted small">ไม่ระบุ</span><b class="num">' + money(s.unknown) + '</b></div>' : '') + '</div></div>' +
       '<div class="card"><h2 class="h0">ตามหมวดหมู่</h2>' + catPie(s.byCat, s.total, function (id) { return id ? (cats[id] ? cats[id].name : id) : 'ยังไม่ระบุหมวด'; }) + '</div>' +
       '<div class="card"><h2 class="h0">ย้อนหลัง 6 เดือน</h2>' +
       '<div class="bars">' + bars.map(function (b) {
         return '<div class="bar' + (b[0] === ym ? ' cur' : '') + '"><i style="height:' + (max ? Math.max(2, b[1] / max * 100) : 2) + '%"></i>' + L.monthName(b[0]).split(' ')[0] + '</div>';
       }).join('') + '</div></div>' +
-      '<div class="card"><h2 class="h0">ตามช่องทางจ่าย</h2>' + breakdown(s.byCh, function (id) { return chLabel(chs[id]); }) + '</div></div>' + nav('home');
+      '<div class="card"><h2 class="h0">ตามช่องทางจ่าย</h2>' + breakdown(s.byCh, function (id) { return id === 'friend' ? 'เพื่อนจ่ายในทริป' : chLabel(chs[id]); }) + '</div></div>' + nav('home');
     function setMonth(m) { S.swipeIn = m > ym ? 1 : m < ym ? -1 : 0; S.month = m; render(); }
     $$('#months [data-m]').forEach(function (b) { b.onclick = function () { setMonth(b.dataset.m); }; });
     var mb = $('#months'), mc = $('#months .on'); mb.scrollLeft = mc.offsetLeft - mb.offsetLeft - (mb.clientWidth - mc.offsetWidth) / 2;
@@ -724,7 +725,10 @@
           day = (i ? '</div>' : '') + '<div class="card list daybox"><div class="daylabel row between"><span>' + esc(dayLabel(t.date)) + '</span><span class="daysum">รวม ' + money(dsum) + ' บาท</span></div>';
         }
         lastDay = t.date;
-        var who = t.paid_by ? '<span class="pill ' + t.paid_by.toLowerCase() + '">' + esc(n[t.paid_by] || t.paid_by) + (isCardCh(chs[t.channel_id]) ? ' รูดบัตร' : ' จ่าย' + (L.repayOf(t) > 0 ? ' · ' + esc(n[t.paid_by === 'A' ? 'B' : 'A']) + ' คืน ' + money(L.repayOf(t)) : '')) + '</span>' : '<span class="pill warn">ยังไม่ระบุ</span>';
+        var who = t.paid_by ? '<span class="pill ' + (L.isFriend(t.paid_by) ? '' : t.paid_by.toLowerCase()) + '">' + esc(payerName(t.paid_by)) + (isCardCh(chs[t.channel_id]) ? ' รูดบัตร' : ' จ่าย' + (L.repayOf(t) > 0 ? ' · ' + esc(n[t.paid_by === 'A' ? 'B' : 'A']) + ' คืน ' + money(L.repayOf(t)) : '')) + '</span>' : '<span class="pill warn">ยังไม่ระบุ</span>';
+        var src = tripOfTx(t);
+        if (src) return day + '<div class="item" data-id="' + esc(t.id) + '"><span class="ico">' + tripCat(src.item.category)[1] + '</span><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + (L.isPending(t) ? ' <span class="pill warn">รอยอดจริง</span>' : '') + '</div>' +
+          '<div class="muted small">' + tripItemInfo(src.trip, src.item, t.channel_id) + '</div><span class="pill a">' + esc((src.trip.icon || '✈️') + ' ' + src.trip.name) + '</span></div><div class="num">' + (L.isPending(t) ? '~' : '') + money(t.amount) + '</div></div>';
         return day + '<div class="item" data-id="' + esc(t.id) + '"><span class="ico">' + catEmoji(cats[t.category_id] ? cats[t.category_id].name : '') + '</span><div class="grow"><div>' + esc(t.description) + (t._pending ? ' <span class="pill">รอส่ง</span>' : '') + (L.isPending(t) ? ' <span class="pill warn">รอยอดจริง</span>' : '') + '</div>' +
           '<div class="muted small">' + esc(chLabel(chs[t.channel_id])) + (t.category_id && cats[t.category_id] ? ' · ' + esc(cats[t.category_id].name) : '') + (Number(t.installments) > 0 ? ' · ผ่อน ' + Number(t.installments) + ' เดือน (งวดละ ' + money(L.installmentOf(t.amount, t.installments)) + ')' + (/^\d{4}-\d{2}-\d{2}$/.test(String(t.pay_cycle || '')) ? ' · รอบจ่าย ' + dayLabel(t.pay_cycle) : '') : ' · รอบ ' + esc(cyc(t.billing_cycle)) + (isMoved(t) ? ' (ย้ายรอบ)' : '')) + '</div>' + who + '</div>' +
           '<div class="num">' + (L.isPending(t) ? '~' : '') + money(t.amount) + '</div></div>';
@@ -753,12 +757,13 @@
     ch_add: ['add', 'ch'], ch_update: ['edit', 'ch'], ch_delete: ['delete', 'ch'], debt_add: ['add', 'debt'], debt_update: ['edit', 'debt'], inst_add: ['add', 'inst'], inst_delete: ['delete', 'inst'],
     trip_add: ['add', 'trip'], trip_update: ['edit', 'trip'], titem_add: ['add', 'titem'], titem_update: ['edit', 'titem'], titem_delete: ['delete', 'titem'] };
 
+  function payerName(v) { return L.isFriend(v) ? String(v).slice(2) : names()[v] || v; }
   function histVal(f, v) {
     if (v === '' || v === null || v === undefined) return '(ว่าง)';
     if (f === 'amount' || f === 'repay' || f === 'principal' || f === 'monthly_payment' || f === 'credit_limit' || f === 'budget') return money(v);
     if (f === 'debtor' || f === 'creditor') return names()[v] || v;
     if (f === 'kind') return CH_KIND[v] || v;
-    if (f === 'paid_by') return names()[v] || v;
+    if (f === 'paid_by') return payerName(v);
     if (f === 'category_id') { var c = catById()[v]; return c ? c.name : v; }
     if (f === 'channel_id') { var ch = chById()[v]; return ch ? chLabel(ch) : v; }
     if (/^(date|start_date|end_date|pay_cycle)$/.test(f)) return dayLabel(v);
@@ -1203,9 +1208,11 @@
     var lastCh = LS.get('kt_lastch', {});
     if (!t && !v.channel_id && v.category_id) v.channel_id = lastCh[v.category_id] || '';
     var n = names(), cats = (S.data.categories || []).filter(function (c) { return c.active !== false; });
+    var friend = L.isFriend(v.paid_by), src = t && tripOfTx(t);   // friend: paid by someone on a trip who is not A or B
     var startVal = t ? (Number(v.amount) || 0).toFixed(2) : (v.amount_expr || '');
     app.innerHTML = header(t ? 'แก้ไขรายการ' : 'บันทึกค่าใช้จ่าย', '<a href="' + esc(v.back || '#list') + '" class="muted">ยกเลิก</a>') +
       (v.trip ? '<div class="banner">มาจากทริป ' + esc(v.trip) + ' ตรวจแล้วกดบันทึกได้เลย เรื่องหารกันคิดไว้ในทริปแล้ว จึงไม่ต้องใส่ยอดจ่ายคืนซ้ำ</div>' : '') +
+      (src ? '<a class="banner" style="display:block;text-decoration:none" href="#trip/' + esc(src.trip.id) + '">มาจากทริป ' + esc(src.trip.name) + ' ถ้าแก้ที่ทริป รายการนี้จะเปลี่ยนตาม แตะเพื่อไปที่ทริป</a>' : '') +
       '<label>จำนวนเงิน</label>' +
       '<input id="amt" class="amount" inputmode="none" autocomplete="off" value="' + esc(startVal) + '" placeholder="0.00">' +
       '<div class="preview muted" id="pv"></div>' +
@@ -1217,16 +1224,16 @@
       }).join('') + '</div>' +
       '<label>รายการ</label><input id="desc" value="' + esc(v.description) + '" placeholder="เช่น ข้าวเย็น, Grab" autocomplete="off">' +
       '<label>วันที่</label><input id="date" type="date" value="' + esc(v.date) + '">' +
-      '<label>จ่ายผ่าน</label><select id="ch"><option value="">— เลือก —</option>' + activeChannels().map(function (c) {
+      '<div' + (friend ? ' hidden' : '') + '><label>จ่ายผ่าน</label><select id="ch"><option value="">— เลือก —</option>' + activeChannels().map(function (c) {
         return '<option value="' + esc(c.id) + '"' + (c.id === v.channel_id ? ' selected' : '') + '>' + esc(chLabel(c)) + '</option>';
-      }).join('') + '</select>' +
+      }).join('') + '</select></div>' +
       '<div id="spw" hidden><label>ผ่อนชำระ (เดือน)</label><div class="seg" id="sp_seg">' + [1, 2, 3, 4, 5].map(function (k) {
         return '<button type="button" data-n="' + k + '" class="' + (Math.max(1, Number(v.installments) || 1) === k ? 'on' : '') + '">' + k + '</button>';
       }).join('') + '</div><div class="muted small" id="sp_each" style="margin-top:4px"></div>' +
       '<label>รอบจ่าย <span class="muted small">ไม่บังคับ เลือกทีหลังได้</span></label><input id="sp_cycle" type="date" value="' + esc(/^\d{4}-\d{2}-\d{2}$/.test(String(v.pay_cycle || '')) ? v.pay_cycle : '') + '"></div>' +
       '<div id="bcw" hidden><label>รอบบิล</label><select id="bc"></select>' +
       '<div class="muted small" style="margin-top:4px">ปกติคิดจากวันตัดรอบโดยประมาณ ถ้าบิลจริงตัดต่างไป เลือกรอบเองได้</div></div>' +
-      '<label id="pbl">คนจ่ายเงิน</label><div class="seg" id="pb"><button type="button" data-v="A" class="' + (v.paid_by === 'A' ? 'on' : '') + '">' + esc(n.A) + '</button>' +
+      '<label id="pbl">คนจ่ายเงิน</label><div class="seg" id="pb"' + (friend ? ' hidden' : '') + '><button type="button" data-v="A" class="' + (v.paid_by === 'A' ? 'on' : '') + '">' + esc(n.A) + '</button>' +
       '<button type="button" data-v="B" class="' + (v.paid_by === 'B' ? 'on' : '') + '">' + esc(n.B) + '</button></div>' +
       '<div class="muted small" id="pbh" style="margin-top:6px"></div>' +
       '<div id="rpw" hidden><label id="rpl">จำนวนที่ต้องจ่ายคืน</label>' +
@@ -1313,6 +1320,7 @@
     });
     // card: who swiped pays it all; other channels: payer + how much the other person pays back
     function payerHint() {
+      if (friend) { $('#pbh').textContent = payerName(v.paid_by) + ' จ่ายในทริป'; $('#rpw').hidden = true; return; }
       var c = chById()[$('#ch').value], h = $('#pbh'), card = isCardCh(c), other = paidBy === 'A' ? 'B' : 'A';
       $('#pbl').textContent = card ? 'คนรูดบัตร' : 'คนจ่ายเงิน';
       h.textContent = card && paidBy ? n[paidBy] + ' ชำระยอดนี้เองในบิล ' + chLabel(c) : '';
@@ -1389,11 +1397,11 @@
       var desc = $('#desc').value.trim(), date = $('#date').value, ch = $('#ch').value;
       if (!desc) return toast('ใส่ชื่อรายการ');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast('เลือกวันที่');
-      if (!ch) return toast('เลือกว่าจ่ายผ่านอะไร');
+      if (!ch && !friend) return toast('เลือกว่าจ่ายผ่านอะไร');
       var card = isCardCh(chById()[ch]), spay = (chById()[ch] || {}).kind === 'spaylater';
       if (!paidBy) return toast(card ? 'เลือกคนรูดบัตร' : 'เลือกคนจ่ายเงิน');
       var repay = 0;
-      if (!card && !spay) {
+      if (!card && !spay && !friend) {
         try { repay = evalBox(rp); } catch (e) { repay = NaN; }
         if (!isFinite(repay) || repay < 0) return toast('จำนวนที่ต้องจ่ายคืนไม่ถูกต้อง');
         repay = Math.round(repay * 100) / 100;
@@ -1401,12 +1409,12 @@
       }
       var data = { date: date, description: desc, amount: amount, amount_expr: expr,
         category_id: $('#cat').value, channel_id: ch, paid_by: paidBy,
-        split_a_pct: card || spay ? (paidBy === 'A' ? 100 : 0) : L.splitFromRepay(paidBy, Math.abs(amount), repay), note: $('#note').value.trim(),
+        split_a_pct: friend ? '' : card || spay ? (paidBy === 'A' ? 100 : 0) : L.splitFromRepay(paidBy, Math.abs(amount), repay), note: $('#note').value.trim(),
         billing_cycle: card ? $('#bc').value : '', amount_pending: pend ? true : '' };
       var chRow = chById()[ch];
       data.installments = chRow && chRow.kind === 'spaylater' ? spN : '';
       data.pay_cycle = chRow && chRow.kind === 'spaylater' ? $('#sp_cycle').value : '';
-      if ($('#cat').value) { lastCh[$('#cat').value] = ch; LS.set('kt_lastch', lastCh); }
+      if ($('#cat').value && ch) { lastCh[$('#cat').value] = ch; LS.set('kt_lastch', lastCh); }
       enqueue({ op: t ? 'tx_update' : 'tx_add', id: t ? t.id : v.tx_id || newId('tx_'), data: data });
       if (S.afterSave) { S.afterSave(); S.afterSave = null; }
       S.prefill = null;
@@ -1696,7 +1704,37 @@
 
   // A trip expense copied to the normal list keeps the trip item's id inside its own id, so the link needs no extra column.
   function tripTx(i) { var p = 'tx_' + i.id + '_'; return txs().filter(function (t) { return String(t.id).indexOf(p) === 0; })[0]; }
-  function canCopy(i) { return i.kind !== 'transfer' && (i.paid_by === 'A' || i.paid_by === 'B'); }
+  /** The trip and trip item behind a normal entry, or null (also null once the trip or the item is deleted). */
+  function tripOfTx(t) {
+    var m = /^tx_(.+)_[^_]*$/.exec(String(t.id));
+    var i = m && ((S.data && S.data.trip_items) || []).filter(function (x) { return x.id === m[1]; })[0], tr = i && tripById(i.trip_id);
+    return tr ? { trip: tr, item: i } : null;
+  }
+  function isUs(k) { return k === 'A' || k === 'B'; }
+  /** Who a trip expense is recorded under in the normal list: us, or a friend by name. */
+  function txPayer(t, k) { return isUs(k) ? k : 'F:' + whoIn(t, k); }
+  /** 'พิม จ่าย · หารทุกคน · UOB ONE', the same line in the trip and in the normal list. */
+  function tripItemInfo(t, i, chId) {
+    var ids = Object.keys(L.tripShares(i)), c = chById()[chId || i.channel_id];
+    return esc(whoIn(t, i.paid_by)) + ' จ่าย · ' + (i.shares ? 'แบ่งเอง ' + ids.length + ' คน' : ids.length === L.tripMembers(t).length ? 'หารทุกคน' : ids.length === 1 ? 'ของ ' + esc(whoIn(t, ids[0])) : 'หาร ' + ids.length + ' คน') + (c ? ' · ' + esc(chLabel(c)) : '');
+  }
+  /** After a trip expense is edited, carry only what changed over to its copy in the normal list. */
+  function syncTx(t, was, now) {
+    var x = tripTx(now), d = {};
+    if (!x) return false;
+    if (L.r2(Number(was.amount)) !== L.r2(Number(now.amount))) { d.amount = Number(now.amount); d.amount_expr = ''; d.amount_pending = ''; }
+    if (was.date !== now.date) d.date = now.date;
+    if (was.description !== now.description) d.description = now.description;
+    if (was.category !== now.category) d.category_id = guessCat(now.category);
+    if (was.paid_by !== now.paid_by || (was.channel_id || '') !== (now.channel_id || '')) {
+      var spay = (chById()[now.channel_id] || {}).kind === 'spaylater';
+      Object.assign(d, { paid_by: txPayer(t, now.paid_by), channel_id: now.channel_id || '', split_a_pct: now.paid_by === 'A' ? 100 : now.paid_by === 'B' ? 0 : '',
+        date: now.date, billing_cycle: '', installments: spay ? x.installments || 1 : '', pay_cycle: spay ? x.pay_cycle || '' : '', installments_paid: spay ? x.installments_paid || '' : '' });
+    }
+    if (!Object.keys(d).length) return false;
+    enqueue({ op: 'tx_update', id: x.id, data: d });
+    return true;
+  }
   function guessCat(tc) {
     var R = { food: /อาหาร/, drink: /ดื่ม|อาหาร/, stay: /เที่ยว|ที่พัก|โรงแรม/, travel: /เดินทาง/, fuel: /เดินทาง|น้ำมัน/, ticket: /เที่ยว|บันเทิง/, gift: /ช้อป|ของฝาก/ }[tc];
     var cs = (S.data.categories || []).filter(function (c) { return c.active !== false; });
@@ -1706,12 +1744,23 @@
   /** Opens the normal form filled in from a trip expense; saving it there adds it to the monthly list. */
   function copyToList(t, i) {
     if (tripTx(i)) return toast('รายการนี้อยู่ในรายการปกติแล้ว');
-    S.prefill = { tx_id: newId('tx_' + i.id + '_'), trip: t.name, back: '#trip/' + t.id, date: i.date, description: i.description, amount_expr: Number(i.amount).toFixed(2),
+    var xid = newId('tx_' + i.id + '_');
+    if (!isUs(i.paid_by)) {       // a friend paid: no channel, bill or pay-back to fill in, so add it right away
+      enqueue({ op: 'tx_add', id: xid, data: { date: i.date, description: i.description, amount: Number(i.amount), amount_expr: '', category_id: guessCat(i.category),
+        channel_id: '', paid_by: txPayer(t, i.paid_by), split_a_pct: '', note: 'ทริป ' + t.name } });
+      render();
+      return toast('เพิ่มในรายการปกติแล้ว', 0, { label: 'เลิกทำ', fn: function () { enqueue({ op: 'tx_delete', id: xid, data: {} }); render(); } });
+    }
+    S.afterSave = function () {   // the channel picked in the form is also the trip expense's channel
+      var ch = $('#ch').value;
+      if (ch !== (i.channel_id || '')) enqueue({ op: 'titem_update', id: i.id, data: { channel_id: ch } });
+    };
+    S.prefill = { tx_id: xid, trip: t.name, back: '#trip/' + t.id, date: i.date, description: i.description, amount_expr: Number(i.amount).toFixed(2),
       category_id: guessCat(i.category), channel_id: i.channel_id || '', paid_by: i.paid_by, note: 'ทริป ' + t.name };
     location.hash = '#add';
   }
   function copyBtn(i) {
-    if (!canCopy(i)) return '';
+    if (i.kind === 'transfer') return '';
     var x = tripTx(i);
     if (!x) return '<button type="button" class="tolist" data-copy-ti="' + esc(i.id) + '">+ เพิ่มในรายการปกติ</button>';
     var same = L.r2(Number(x.amount)) === L.r2(Number(i.amount));
@@ -1772,9 +1821,8 @@
           head = (n ? '</div>' : '') + '<div class="card list daybox"><div class="daylabel row between"><span>' + esc(dayLabel(i.date)) + '</span><span class="daysum">รวม ' + money(sum) + ' บาท</span></div>';
           last = i.date;
         }
-        var ids = Object.keys(L.tripShares(i)), everyone = ids.length === L.tripMembers(t).length;
         return head + '<div class="item" data-ti="' + esc(i.id) + '"><span class="ico">' + tripCat(i.category)[1] + '</span><div class="grow"><div>' + esc(i.description) + (i._pending ? ' <span class="pill">รอส่ง</span>' : '') + '</div>' +
-          '<div class="muted small">' + esc(whoIn(t, i.paid_by)) + ' จ่าย · ' + (i.shares ? 'แบ่งเอง ' + ids.length + ' คน' : everyone ? 'หารทุกคน' : ids.length === 1 ? 'ของ ' + esc(whoIn(t, ids[0])) : 'หาร ' + ids.length + ' คน') + (i.channel_id && chById()[i.channel_id] ? ' · ' + esc(chLabel(chById()[i.channel_id])) : '') + '</div>' + copyBtn(i) + '</div><div class="num">' + money(i.amount) + '</div></div>';
+          '<div class="muted small">' + tripItemInfo(t, i) + '</div>' + copyBtn(i) + '</div><div class="num">' + money(i.amount) + '</div></div>';
       }).join('') + '</div>' : '<div class="card empty"><div class="hero-emo">🧾</div><p class="muted">ยังไม่มีรายจ่ายในทริปนี้</p></div>');
 
     var settleHtml = '<div class="card"><h2 class="h0">ใครต้องโอนให้ใคร</h2>' +
@@ -1926,15 +1974,18 @@
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast('เลือกวันที่');
       if (custom ? isNaN(sh.sum) || sh.sum !== a || Object.keys(sh.map).some(function (k) { return sh.map[k] < 0; }) : !among.length) return toast(custom ? 'ยอดที่แบ่งรวมกันต้องเท่ากับ ' + money(a) : 'เลือกคนหารอย่างน้อย 1 คน');
       var who = custom ? Object.keys(sh.map) : mem.filter(function (k) { return among.indexOf(k) >= 0; });
-      var iid = it ? it.id : newId('ti_'), tch = $('#chw').hidden ? '' : $('#tch').value;
+      var iid = it ? it.id : newId('ti_'), tch = $('#chw').hidden ? '' : $('#tch').value, was = it ? Object.assign({}, it) : null;
+      if (it && tripTx(it) && isUs(payer) && !tch) return toast('เลือกว่าจ่ายผ่านอะไร เพราะรายการนี้อยู่ในรายการปกติด้วย');
       enqueue({ op: it ? 'titem_update' : 'titem_add', id: iid, data: { channel_id: tch, trip_id: tid, kind: 'expense', date: date, description: $('#desc').value.trim() || tripCat(cat)[2],
         amount: a, category: cat, paid_by: payer, among: who.join('|'), shares: custom ? JSON.stringify(sh.map) : '', note: $('#note').value.trim() } });
       S.tripTab = 'items';
-      var now = tripItems(tid).filter(function (x) { return x.id === iid; })[0], ask = now && tch && !tripTx(now);
-      toast(it ? 'แก้ไขแล้ว' : 'บันทึกแล้ว', 0, ask ? { label: 'เพิ่มในรายการปกติ', fn: function () { copyToList(t, now); } } : null); location.hash = '#trip/' + tid;
+      var now = tripItems(tid).filter(function (x) { return x.id === iid; })[0], ask = now && (tch || !isUs(payer)) && !tripTx(now), synced = was && now && syncTx(t, was, now);
+      toast(synced ? 'แก้ไขแล้ว ทั้งในทริปและรายการปกติ' : it ? 'แก้ไขแล้ว' : 'บันทึกแล้ว', 0, ask ? { label: 'เพิ่มในรายการปกติ', fn: function () { copyToList(t, now); } } : null); location.hash = '#trip/' + tid;
     };
     if (it) $('#del').onclick = function () {
-      if (!confirm('ลบ "' + it.description + '" ' + money(it.amount) + ' บาท?' + (tripTx(it) ? ' รายการเดียวกันในรายการปกติจะยังอยู่' : ''))) return;
+      if (!confirm('ลบ "' + it.description + '" ' + money(it.amount) + ' บาท?')) return;
+      var copy = tripTx(it);
+      if (copy && confirm('ลบรายการเดียวกันในรายการปกติด้วยไหม?')) enqueue({ op: 'tx_delete', id: copy.id, data: {} });
       enqueue({ op: 'titem_delete', id: it.id, data: {} }); toast('ลบแล้ว'); location.hash = '#trip/' + tid;
     };
     if (!it) setTimeout(function () { amt.focus(); }, 50);

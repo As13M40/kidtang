@@ -36,7 +36,9 @@
   /** The payer carries the whole amount: A -> 100% A, B -> 0% A. null when no payer yet. */
   /** Cards: whoever swiped pays the whole bill line (A -> 100% A, B -> 0% A). null when no payer yet. */
   function shareA(t) { return t.paid_by === 'A' ? 100 : t.paid_by === 'B' ? 0 : null; }
-  function hasPayer(t) { return shareA(t) !== null; }
+  /** Paid by a friend on a trip ('F:<name>'): counts as spending, but never as a debt between A and B. */
+  function isFriend(v) { return /^F:/.test(String(v || '')); }
+  function hasPayer(t) { return shareA(t) !== null || isFriend(t.paid_by); }
   /** Non-card: A's share in %, from split_a_pct (set by the "pay back" amount); payer carries all when it is blank. */
   function splitA(t) {
     if (!hasPayer(t)) return null;
@@ -58,15 +60,16 @@
   /** Dashboard numbers for one calendar month (by spend date, like Summary_Monthly). */
   function monthSummary(txs, ymStr, chById) {
     var rows = txs.filter(function (t) { return ym(t.date) === ymStr; });
-    var total = 0, byCat = {}, byCh = {}, paidA = 0, paidB = 0, unknown = 0;
+    var total = 0, byCat = {}, byCh = {}, paidA = 0, paidB = 0, friend = 0, unknown = 0;
     rows.forEach(function (t) {
       var a = Number(t.amount) || 0;
       total += a;
       byCat[t.category_id || ''] = (byCat[t.category_id || ''] || 0) + a;
-      byCh[t.channel_id || ''] = (byCh[t.channel_id || ''] || 0) + a;
-      if (t.paid_by === 'A') paidA += a; else if (t.paid_by === 'B') paidB += a; else unknown += a;
+      var ck = t.channel_id || (isFriend(t.paid_by) ? 'friend' : '');
+      byCh[ck] = (byCh[ck] || 0) + a;
+      if (t.paid_by === 'A') paidA += a; else if (t.paid_by === 'B') paidB += a; else if (isFriend(t.paid_by)) friend += a; else unknown += a;
     });
-    return { ym: ymStr, total: r2(total), count: rows.length, byCat: byCat, byCh: byCh, paidA: r2(paidA), paidB: r2(paidB), unknown: r2(unknown), rows: rows };
+    return { ym: ymStr, total: r2(total), count: rows.length, byCat: byCat, byCh: byCh, paidA: r2(paidA), paidB: r2(paidB), friend: r2(friend), unknown: r2(unknown), rows: rows };
   }
 
   /**
@@ -356,7 +359,7 @@
   }
 
   var api = { tripMembers: tripMembers, tripShares: tripShares, tripTransfers: tripTransfers, tripStats: tripStats, tripDays: tripDays, idList: idList, paidList: paidList, spayRemaining: spayRemaining, installmentOf: installmentOf, MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, monthName: monthName, isCard: isCard,
-    billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, splitA: splitA, repayOf: repayOf, splitFromRepay: splitFromRepay, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
+    billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, splitA: splitA, repayOf: repayOf, splitFromRepay: splitFromRepay, isFriend: isFriend, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
     oweDetail: oweDetail, oweMonths: oweMonths, isPending: isPending, estimateFor: estimateFor, overdueBills: overdueBills, isCycle: isCycle, shiftCycle: shiftCycle, ymOfCycle: ymOfCycle, dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KTLogic = api;
 })(typeof window !== 'undefined' ? window : this);

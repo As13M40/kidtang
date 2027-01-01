@@ -25,4 +25,7 @@ assert.deepStrictEqual([boot().trip_items.length, boot().trips[0].status], [0, '
 run({ op: 'trip_update', id: 't1', data: { status: 'deleted' } });
 assert.strictEqual(boot().trips.length, 0);
 assert.deepStrictEqual(boot().history.map(h => h.action + ' ' + h.entity).slice(0, 3), ['delete trip', 'close trip', 'delete titem']);
+// a friend's expense needs no channel; anyone else's still does
+const ftx = { date: '2026-12-31', description: 'Car', amount: 2400, paid_by: 'F:Pim', channel_id: '' };
+assert.deepStrictEqual(run({ op: 'tx_add', id: 'x1', data: ftx }, { op: 'tx_add', id: 'x2', data: Object.assign({}, ftx, { paid_by: 'A' }) }).map(r => r.error), [undefined, 'bad_channel']);
 console.log('Code.gs trip tests passed');

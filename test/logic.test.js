@@ -213,3 +213,10 @@ console.log('trip tests passed');
   assert.deepStrictEqual(run([pay(400)]), [[0, 0, 50], 100]);                // B sent too much: A owes it back
 }
 console.log('PromptPay month tests passed');
+// A friend's trip expense counts in the month, needs no payer, and is never a debt between A and B
+{
+  const f = { date: '2026-12-31', amount: 900, paid_by: 'F:Pim', channel_id: '', split_a_pct: '' };
+  const m = L.monthSummary([f], '2026-12', {});
+  assert.deepStrictEqual([m.total, m.friend, m.unknown, m.byCh.friend, L.hasPayer(f), L.repayOf(f), L.owe([f], {}, []).aOwesB], [900, 900, 0, 900, true, 0, 0]);
+}
+console.log('friend payer tests passed');
