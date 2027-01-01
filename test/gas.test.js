@@ -8,11 +8,11 @@ const boot = () => gas.post({ action: 'bootstrap', token });
 const run = (...ops) => gas.post({ action: 'batch', token, ops: ops.map(o => Object.assign({ by: 'A' }, o)) }).results;
 assert.deepStrictEqual([boot().trips, boot().trip_items], [[], []]);
 const trip = { name: 'Chiang Mai', icon: 'x', start_date: '2026-12-30', end_date: '2027-01-02', budget: 5000, members: JSON.stringify([{ id: 'A' }, { id: 'B' }, { id: 'm1', name: 'Pim' }]) };
-const item = { trip_id: 't1', kind: 'expense', date: '2026-12-31', description: 'Hotel', amount: 3000, category: 'stay', paid_by: 'A', among: 'A|B|m1', shares: '' };
+const item = { trip_id: 't1', kind: 'expense', date: '2026-12-31', description: 'Hotel', amount: 3000, category: 'stay', paid_by: 'A', among: 'A|B|m1', shares: '', channel_id: 'uob' };
 assert.ok(run({ op: 'trip_add', id: 't1', data: trip }, { op: 'titem_add', id: 'i1', data: item }).every(r => r.ok));
 assert.strictEqual(run({ op: 'titem_add', id: 'i1', data: item })[0].dup, true);                 // a resend never doubles
 let b = boot();
-assert.deepStrictEqual([b.trips[0].start_date, b.trips[0].status, b.trip_items.length, b.trip_items[0].date], ['2026-12-30', 'open', 1, '2026-12-31']);
+assert.deepStrictEqual([b.trips[0].start_date, b.trips[0].status, b.trip_items.length, b.trip_items[0].date, b.trip_items[0].channel_id], ['2026-12-30', 'open', 1, '2026-12-31', 'uob']);
 assert.deepStrictEqual(L.tripStats(b.trips[0], b.trip_items).transfers, [{ from: 'B', to: 'A', amount: 1000 }, { from: 'm1', to: 'A', amount: 1000 }]);
 // custom shares must add up; a bad edit changes nothing
 assert.strictEqual(run({ op: 'titem_update', id: 'i1', data: { shares: '{"A":1,"B":2}' } })[0].error, 'bad_shares');

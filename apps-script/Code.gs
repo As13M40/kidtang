@@ -32,7 +32,7 @@ var INST_HEAD = ['id'].concat(INST_FIELDS, ['created_at', 'deleted_at']);
 var TRIP_FIELDS = ['name', 'icon', 'start_date', 'end_date', 'budget', 'members', 'note', 'status'];
 var TRIP_HEAD = ['id'].concat(TRIP_FIELDS, ['created_by', 'created_at', 'updated_at']);
 // kind 'expense' = someone paid for the people in `among` ('A|B|m1'; `shares` JSON when not equal); 'transfer' = paid_by sent money to `among`
-var TITEM_FIELDS = ['trip_id', 'kind', 'date', 'description', 'amount', 'amount_expr', 'category', 'paid_by', 'among', 'shares', 'note'];
+var TITEM_FIELDS = ['trip_id', 'kind', 'date', 'description', 'amount', 'amount_expr', 'category', 'paid_by', 'among', 'shares', 'note', 'channel_id'];
 var TITEM_HEAD = ['id'].concat(TITEM_FIELDS, ['created_by', 'created_at', 'updated_at', 'deleted_at']);
 
 var TX_FIELDS = ['date', 'description', 'amount', 'category_id', 'channel_id', 'paid_by', 'split_a_pct',

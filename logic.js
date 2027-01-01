@@ -117,6 +117,43 @@
     return r;
   }
 
+  /**
+   * PromptPay debt split by the month it was spent in, oldest first. net / left are signed like owe() (+ = A owes B).
+   * A repay tagged 'pp|2026-12' pays that month; every other repay, and debts going the other way, clear the oldest month first.
+   * The `left` values always add up to the overall balance (plus `extra` when someone sent back more than they owed).
+   */
+  function oweMonths(txs, chById, settlements) {
+    var by = {}, pool = 0, total = 0;
+    txs.forEach(function (t) {
+      var ch = chById[t.channel_id];
+      if (!ch || ch.settle_rule === 'card_split' || ch.kind === 'spaylater' || !hasPayer(t)) return;
+      var back = Math.round(repayOf(t) * 100), k = ym(t.date);
+      if (!back) return;
+      var m = by[k] = by[k] || { ym: k, net: 0, paid: 0, items: [] };
+      m.net += t.paid_by === 'B' ? back : -back;
+      m.items.push({ t: t, back: back / 100 });
+    });
+    (settlements || []).forEach(function (s) {
+      if (s.kind !== 'repay') return;
+      var v = Math.round((Number(s.amount) || 0) * 100), ref = /^pp\|(\d{4}-\d{2})$/.exec(String(s.cycle_or_ref || ''));
+      v = s.from === 'A' && s.to === 'B' ? -v : s.from === 'B' && s.to === 'A' ? v : 0;
+      if (ref && by[ref[1]]) by[ref[1]].paid += v; else pool += v;
+    });
+    var list = Object.keys(by).sort().map(function (k) { return by[k]; });
+    list.forEach(function (m) {
+      m.rest = m.net + m.paid;
+      if (m.rest * m.net <= 0) { pool += m.rest; m.rest = 0; }   // paid more than the month: the excess counts toward the others
+      total += m.rest;
+    });
+    total += pool;
+    var rem = Math.abs(total), dir = total > 0 ? 1 : -1;
+    for (var i = list.length - 1; i >= 0; i--) {
+      var x = list[i], take = x.rest * dir > 0 ? Math.min(rem, Math.abs(x.rest)) : 0;
+      rem -= take; x.left = take ? take * dir / 100 : 0; x.net = x.net / 100; delete x.rest; delete x.paid;
+    }
+    return { months: list, net: total / 100, extra: rem / 100 };
+  }
+
   var CYCLE_RE = /^[A-Z][a-z]{2}-\d{2}$/;
   function isCycle(label) { return CYCLE_RE.test(String(label || '')); }
   /** 'Dec-26' shifted by k months, e.g. shiftCycle('Dec-26', 1) = 'Jan-27'. */
@@ -320,6 +357,6 @@
 
   var api = { tripMembers: tripMembers, tripShares: tripShares, tripTransfers: tripTransfers, tripStats: tripStats, tripDays: tripDays, idList: idList, paidList: paidList, spayRemaining: spayRemaining, installmentOf: installmentOf, MON: MON, r2: r2, isoOf: isoOf, ym: ym, addMonths: addMonths, labelOfYm: labelOfYm, monthName: monthName, isCard: isCard,
     billingCycle: billingCycle, dueDate: dueDate, shareA: shareA, splitA: splitA, repayOf: repayOf, splitFromRepay: splitFromRepay, hasPayer: hasPayer, hasSplit: hasPayer, monthSummary: monthSummary, owe: owe, cardBill: cardBill,
-    oweDetail: oweDetail, isPending: isPending, estimateFor: estimateFor, overdueBills: overdueBills, isCycle: isCycle, shiftCycle: shiftCycle, ymOfCycle: ymOfCycle, dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
+    oweDetail: oweDetail, oweMonths: oweMonths, isPending: isPending, estimateFor: estimateFor, overdueBills: overdueBills, isCycle: isCycle, shiftCycle: shiftCycle, ymOfCycle: ymOfCycle, dueRecurring: dueRecurring, nextMonthly: nextMonthly, debtStats: debtStats, debtTotals: debtTotals, nextCut: nextCut, cardUsage: cardUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.KTLogic = api;
 })(typeof window !== 'undefined' ? window : this);

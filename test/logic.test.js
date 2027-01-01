@@ -197,3 +197,19 @@ console.log('spaylater no-debt tests passed');
   assert.strictEqual(L.tripDays('2027-01-02', '2026-12-30'), 0);
 }
 console.log('trip tests passed');
+// PromptPay by month: repays clear the oldest month, a tagged repay clears its own month, lefts add up to the balance
+{
+  const ch = { pp: { id: 'pp', kind: 'promptpay', settle_rule: 'owe' }, cc: { id: 'cc', kind: 'credit_card', settle_rule: 'card_split' } };
+  const t = (date, amount, paid_by, channel_id) => ({ date, amount, paid_by, channel_id: channel_id || 'pp', split_a_pct: 50 });
+  const txs = [t('2026-10-05', 200, 'A'), t('2026-11-05', 400, 'A'), t('2026-12-05', 100, 'B'), t('2026-12-09', 900, 'A', 'cc')];
+  const run = s => { const r = L.oweMonths(txs, ch, s); assert.strictEqual(r.net, L.owe(txs, ch, s).aOwesB); return [r.months.map(m => m.left), r.extra]; };
+  const pay = (amount, ref, from) => ({ kind: 'repay', from: from || 'B', to: from === 'A' ? 'B' : 'A', amount, cycle_or_ref: ref || '' });
+  assert.deepStrictEqual(run([]), [[-50, -200, 0], 0]);                      // B's 50 from Dec is netted off the oldest month
+  assert.deepStrictEqual(run([pay(50)]), [[0, -200, 0], 0]);
+  assert.deepStrictEqual(run([pay(200, 'pp|2026-11')]), [[-50, 0, 0], 0]);
+  assert.deepStrictEqual(run([pay(250)]), [[0, 0, 0], 0]);
+  assert.deepStrictEqual(run([pay(230, 'pp|2026-11')]), [[-20, 0, 0], 0]);   // excess goes to the other months
+  assert.deepStrictEqual(run([pay(300)]), [[0, 0, 50], 0]);
+  assert.deepStrictEqual(run([pay(400)]), [[0, 0, 50], 100]);                // B sent too much: A owes it back
+}
+console.log('PromptPay month tests passed');
